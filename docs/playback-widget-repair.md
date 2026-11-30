@@ -37,6 +37,6 @@ No iPhone or macOS runtime was available. The MediaRemote mock harness, final Fe
 2. Use a YouTube Music bundle ID whose signed application-identifier suffix matches it. Do not use Spotify's identity. The signing profiles must grant at least one identical App Group to both host and widget. This code cannot create a missing entitlement or provisioning capability.
 3. Launch YouTube Music and play a track. Add or refresh its Home Screen widget and check artwork/data changes after another track.
 4. Play in Spotify, return to YouTube Music and start playback. Lock the phone and tap the Now Playing card; repeat after pause/resume and from Dynamic Island.
-5. Check Google login and the in-app launch diagnostics in the WireGuard settings screen. The bridge logs `[YTMU] Widget bridge: no readable common signed App Group` if it cannot select a shared group.
+5. Check Google login, background playback, and opening the app from Now Playing. The bridge logs `[YTMU] Widget bridge: no readable common signed App Group` if it cannot select a shared group.
 
 If a widget stays gray, inspect the *Feather-signed exported IPA* or runtime grants; the original IPA's vendor entitlement declarations do not prove that Feather retained them. DER-only/unsupported metadata and signing profiles without shared App Groups remain blockers to this implementation.

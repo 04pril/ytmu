@@ -3,7 +3,6 @@
 .upload.swp
 .vscode/
 packages/
-WireGuard/build/
 __pycache__/
 output/
 *.ipa
@@ -12,3 +11,7 @@ output/
 *.mobileprovision
 .env
 .env.*
+
+.build-input/
+
+.build-tools/

@@ -59,8 +59,15 @@ You can find pre-built IPAs in my [Telegram channel](https://t.me/Mark02workshop
 
 The YouTube Music widget is an app extension. It needs to be included in the IPA and signed with a matching App Group entitlement on both the app and the extension. If its artwork and tiles stay gray, check that the installer/signing service preserved the extension and its App Group. A signing profile without that capability cannot make the stock widget read the app's recent-playback data; rebuild and install with a signing method that supports the same App Group for both targets. Tapping the widget may still open YouTube Music because the widget's actions are supplied by the original app.
 
-## App-local WireGuard (optional, iOS 17+)
-Check **App-local WireGuard** when running the build workflow to include an in-app WireGuard tunnel: YouTube Music's own requests and music streams go through an imported WireGuard `.conf` without a system VPN or network extension. See [docs/WireGuard.md](docs/WireGuard.md) (Korean) for setup, diagnostics and what has to be verified on a device.
+## 일반 유튜브 직접 재생
+
+이 포크는 Laya의 일반 유튜브 재생 방식을 Objective-C로 옮겼습니다. **계정 → YTMusicUltimate → 플레이어 → 일반 유튜브로 재생**에서 선택할 수 있으며 기본값은 켜짐입니다. 다음 곡부터 적용됩니다.
+
+음원은 `www.youtube.com`의 게스트 재생 세션에서 가져오고, 실제 음원 바이트를 확인한 뒤 YouTube Music의 기존 플레이어에 전달합니다. 큐와 재생 화면을 그대로 사용하며, 직접 재생에 실패하면 기존 응답 또는 오류를 유지합니다. WireGuard와 앱 프록시 구현·설정·빌드 옵션은 제거했습니다.
+
+현재 연결 지점은 YouTube Music **9.44.2**의 클래스와 메서드를 기준으로 확인했습니다. 새 버전에서 내부 구조가 바뀌면 적용을 건너뜁니다. macOS 모의 테스트와 iOS 컴파일을 통과해도 실기기에서 곡 전환·백그라운드·잠금화면·AirPlay를 확인해야 합니다. 지역에서 일반 YouTube 자체가 제공하지 않는 곡의 재생을 보장하지 않습니다.
+
+상위 변경은 매일 `Track upstream changes` 워크플로가 확인하고 업데이트 PR을 만듭니다. 충돌이 있으면 Actions 요약에 기록하며 기존 사용자 변경을 덮어쓰지 않습니다. [구현과 검증](docs/regular-youtube.md)을 참고하세요.
 
 ## How to find decrypted YouTube Music IPAs
 

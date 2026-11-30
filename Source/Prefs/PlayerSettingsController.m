@@ -1,4 +1,5 @@
 #import "PlayerSettingsController.h"
+#import "../RegularYouTube/YTMURegularYouTube.h"
 
 @implementation PlayerSettingsController
 
@@ -31,7 +32,7 @@
 
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
     if (section == 0) {
-        return 7;
+        return 8;
     } if (section == 2) {
         return 3;
     } if (section == 3) {
@@ -68,7 +69,8 @@
             @{@"title": LOC(@"SELECTABLE_LYRICS"), @"desc": LOC(@"SELECTABLE_LYRICS_DESC"), @"key": @"selectableLyrics"},
             @{@"title": LOC(@"VOLBAR"), @"desc": LOC(@"VOLBAR_DESC"), @"key": @"volBar"},
             @{@"title": LOC(@"NO_AUTORADIO"), @"desc": LOC(@"NO_AUTORADIO_DESC"), @"key": @"disableAutoRadio"},
-            @{@"title": LOC(@"SKIP_CONTENT_WARNING"), @"desc": LOC(@"SKIP_CONTENT_WARNING_DESC"), @"key": @"skipWarning"}
+            @{@"title": LOC(@"SKIP_CONTENT_WARNING"), @"desc": LOC(@"SKIP_CONTENT_WARNING_DESC"), @"key": @"skipWarning"},
+            @{@"title": LOC(@"REGULAR_YOUTUBE_PLAYBACK"), @"desc": LOC(@"REGULAR_YOUTUBE_PLAYBACK_DESC"), @"key": @"regularYouTubePlayback"}
         ];
 
         NSDictionary *data = settingsData[indexPath.row];
@@ -83,7 +85,7 @@
         switchControl.onTintColor = [UIColor colorWithRed:30.0/255.0 green:150.0/255.0 blue:245.0/255.0 alpha:1.0];
         [switchControl addTarget:self action:@selector(toggleSwitch:) forControlEvents:UIControlEventValueChanged];
         switchControl.tag = indexPath.row;
-        switchControl.on = [YTMUltimateDict[data[@"key"]] boolValue];
+        switchControl.on = [data[@"key"] isEqual:@"regularYouTubePlayback"] ? YTMURegularYouTubeEnabled() : [YTMUltimateDict[data[@"key"]] boolValue];
         cell.accessoryView = switchControl;
 
         return cell;
@@ -212,6 +214,7 @@
         @{@"key": @"volBar"},
         @{@"key": @"disableAutoRadio"},
         @{@"key": @"skipWarning"},
+        @{@"key": @"regularYouTubePlayback"},
     ];
 
     NSDictionary *data = settingsData[sender.tag];

@@ -119,3 +119,6 @@
 "ALL_DOWNLOADS" = "todas las descargas"; //keep it lowercase
 "DELETE" = "Eliminar";
 "RENAME" = "Renombrar";
+
+"REGULAR_YOUTUBE_PLAYBACK" = "Regular YouTube playback";
+"REGULAR_YOUTUBE_PLAYBACK_DESC" = "Get audio directly from regular YouTube, as in Laya. Uses the existing player and queue without an app proxy. Applies to the next track.";

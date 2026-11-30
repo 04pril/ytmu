@@ -1,0 +1,24 @@
+name: Regular YouTube playback checks
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v6.0.2
+      - name: Test guest resolution and native playback adapter
+        run: |
+          xcrun clang -Wno-nullability-completeness -fobjc-arc -fblocks -framework Foundation tests/youtube/harness.m -o "$RUNNER_TEMP/youtube-check"
+          "$RUNNER_TEMP/youtube-check"
+      - name: Compile playback adapter for iOS
+        run: |
+          xcrun --sdk iphoneos clang -target arm64-apple-ios13.0 -isysroot "$(xcrun --sdk iphoneos --show-sdk-path)" -dynamiclib -fobjc-arc -fblocks -framework Foundation Source/RegularYouTube/*.m -o "$RUNNER_TEMP/YTMUYouTubePlayback.dylib"
+      - name: Reject accidentally restored proxy implementation
+        run: |
+          test ! -d Source/WireGuard
+          test ! -d WireGuard
+          ! git grep -nE 'YTMUWG|enable_wireguard|WIREGUARD=1' -- Source Makefile .github/workflows/main.yml

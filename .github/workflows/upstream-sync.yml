@@ -1,0 +1,73 @@
+name: Track upstream changes
+on:
+  schedule:
+    - cron: '15 23 * * *'
+  workflow_dispatch:
+permissions:
+  contents: write
+  pull-requests: write
+concurrency:
+  group: upstream-sync
+  cancel-in-progress: false
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - repository: kes158/YTMusicUltimate
+            branch: MYmain
+            name: kes158
+          - repository: dayanch96/YTMusicUltimate
+            branch: main
+            name: canonical
+    steps:
+      - uses: actions/checkout@v6.0.2
+        with:
+          fetch-depth: 0
+      - name: Merge upstream into a review branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE_BRANCH: ${{ github.event.repository.default_branch }}
+          UPSTREAM_REPO: ${{ matrix.repository }}
+          UPSTREAM_BRANCH: ${{ matrix.branch }}
+          UPSTREAM_NAME: ${{ matrix.name }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git fetch origin "$BASE_BRANCH"
+          git fetch "https://github.com/$UPSTREAM_REPO.git" "$UPSTREAM_BRANCH"
+          upstream_sha=$(git rev-parse FETCH_HEAD)
+          if git merge-base --is-ancestor "$upstream_sha" "origin/$BASE_BRANCH"; then
+            echo "$UPSTREAM_REPO is already included." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          review_branch="sync/$UPSTREAM_NAME"
+          git switch -c "$review_branch" "origin/$BASE_BRANCH"
+          if ! git merge --no-edit "$upstream_sha"; then
+            echo "### $UPSTREAM_REPO needs conflict resolution" >> "$GITHUB_STEP_SUMMARY"
+            git diff --name-only --diff-filter=U >> "$GITHUB_STEP_SUMMARY"
+            git merge --abort
+            exit 1
+          fi
+          # Review the update before merging: upstream must not silently restore
+          # deleted proxy code or change the native player ABI in this fork.
+          if git ls-remote --exit-code --heads origin "$review_branch" > /dev/null; then
+            git fetch origin "+refs/heads/$review_branch:refs/remotes/origin/$review_branch"
+          fi
+          git push --force-with-lease origin "$review_branch"
+          body_file="$RUNNER_TEMP/upstream-body.md"
+          cat > "$body_file" <<EOF
+          Merge current changes from $UPSTREAM_REPO ($upstream_sha).
+
+          Review native playback compatibility and confirm this update preserves the fork's direct YouTube playback and proxy removal before merging.
+          EOF
+          number=$(gh pr list --head "$review_branch" --base "$BASE_BRANCH" --json number --jq '.[0].number // empty')
+          if [ -n "$number" ]; then
+            gh pr edit "$number" --title "Update from $UPSTREAM_REPO" --body-file "$body_file"
+          else
+            gh pr create --base "$BASE_BRANCH" --head "$review_branch" --title "Update from $UPSTREAM_REPO" --body-file "$body_file" --draft
+          fi

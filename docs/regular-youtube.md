@@ -33,3 +33,15 @@ xcrun clang -fobjc-arc -fblocks -framework Foundation tests/nowplaying/harness.m
 ## 원본 업데이트 추적
 
 `Track upstream changes`는 매일 한국 시간 08:15에 두 원본의 새 커밋을 확인하고 별도 업데이트 초안 PR을 만듭니다. 이미 병합된 커밋에는 아무 작업도 하지 않습니다. 병합 충돌은 Actions 요약에 기록하고 중단합니다. 업데이트 PR을 검토하여 직접 재생 기능과 프록시 제거가 보존되는지 확인한 다음 병합합니다. GitHub 저장소 설정에서 Actions의 PR 생성 권한이 허용되어 있어야 합니다.
+
+## 기존 포크 IPA로 릴리즈 만들기
+
+기존 9.44.2 IPA의 메인 트윅과 리소스를 전부 교체하고 예전 독립 Now Playing shim을 제거하여 중복 hook을 방지할 수 있습니다. 원본의 추가 트윅과 위젯 확장은 유지합니다.
+
+```sh
+bash scripts/build-repair.sh output/YTMUPlaybackRepair.dylib --groups-only
+python3 scripts/package-direct.py ORIGINAL.ipa output/YTMusicUltimate_DirectYouTube.ipa --tweak .theos/obj/YTMusicUltimate.dylib --bridge output/YTMUPlaybackRepair.dylib
+python3 scripts/check-widgets.py ORIGINAL.ipa output/YTMusicUltimate_DirectYouTube.ipa
+```
+
+`--tweak`에는 이 저장소에서 전체 빌드한 dylib를 지정해야 합니다. 패키저는 새 직접 재생 클래스가 없거나 기존 프록시 클래스가 남은 파일을 거부합니다. 결과 IPA는 설치 도구에서 앱·확장·dylib 전체를 다시 서명하세요.

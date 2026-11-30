@@ -3,6 +3,7 @@
 #define YTMU_YOUTUBE_TEST 1
 #include "../../Source/RegularYouTube/YTMURegularYouTube.m"
 #include "../../Source/RegularYouTube/YTMUYouTubePlayback.m"
+#include "../../Source/RegularYouTube/YTMUYouTubeCatalogRoutes.m"
 
 static NSUInteger checks, networkCalls, playerCalls, probeCalls, guestCalls;
 static BOOL rejectAudio, guestFailure, nativeFailure;
@@ -167,6 +168,17 @@ static void Pref(BOOL enabled) {
 }
 int main(void) { @autoreleasepool {
     NSDictionary *saved = [NSUserDefaults.standardUserDefaults dictionaryForKey:@"YTMUltimate"];
+    Check([YTMUYouTubeCatalogURL(@"FEmusic_home").host isEqual:@"m.youtube.com"], @"home bypasses the region-gated Music catalog");
+    Check([YTMUYouTubeCatalogURL(@"FEmusic_library_landing").path isEqual:@"/feed/library"], @"library uses regular YouTube account page");
+    Check(!YTMUYouTubeCatalogURL(@"BHdownloadsVC") && !YTMUYouTubeCatalogURL(@"FEmusic_explore"), @"unrelated native tabs remain native");
+    Check(YTMUYouTubeIsFirstPartyPage([NSURL URLWithString:@"https://accounts.google.com/ServiceLogin"]), @"allow first-party login");
+    Check(!YTMUYouTubeIsFirstPartyPage([NSURL URLWithString:@"https://accounts.google.com.attacker.example/login"]), @"reject sign-in lookalike host");
+    Check(!YTMUYouTubeIsFirstPartyPage([NSURL URLWithString:@"http://m.youtube.com/"]) &&
+        !YTMUYouTubeIsFirstPartyPage([NSURL URLWithString:@"https://user:secret@m.youtube.com/"]), @"reject insecure and credential-bearing catalog navigation");
+    Check([YTMUYouTubeVideoIDFromURL([NSURL URLWithString:@"https://m.youtube.com/watch?v=abcdefghijk&list=PL_fixture"]) isEqual:videoID], @"video handoff keeps selected video ID");
+    Check([YTMUYouTubeVideoIDFromURL([NSURL URLWithString:@"https://www.youtube.com/shorts/abcdefghijk"]) isEqual:videoID], @"shorts handoff validates ID");
+    Check(!YTMUYouTubeVideoIDFromURL([NSURL URLWithString:@"https://accounts.google.com/watch?v=abcdefghijk"]) &&
+        !YTMUYouTubeVideoIDFromURL([NSURL URLWithString:@"https://m.youtube.com/watch?v=invalid"]), @"login or malformed URLs cannot trigger native playback");
     Check(YTMUYouTubeVideoIDIsValid(videoID) && !YTMUYouTubeVideoIDIsValid(@"../../evil"), @"validate IDs");
     Check(YTMUYouTubeAudioFormat(Fixture(), videoID) != nil, @"select playable AAC");
     Check(!YTMUYouTubeAudioFormat(Fixture(), @"wrongwrong1"), @"never substitute another video");

@@ -10,6 +10,16 @@ Laya의 `IosRegularYouTube`와 같은 `VISIONOS 0.1` 프로필을 사용하여 `
 
 동일 곡의 동시 요청은 공유하고, 검증한 주소는 만료 30초 전까지 최대 5분간 캐시합니다. 세션 오류 때 게스트 세션을 한 번만 새로 받습니다. 직접 재생 실패나 지원하지 않는 앱 내부 구조에서는 원래 응답/오류를 유지합니다. 요청마다 곡 ID를 검증하며 다른 곡으로 임의 대체하지 않습니다.
 
+## 홈·보관함 지역 제한 수정 (v0.2.1)
+
+v0.2에서는 재생 요청만 일반 YouTube로 연결했으므로 홈·보관함의 YouTube Music 목록 요청에는 국가 제한이 남아 있었습니다. v0.2.1은 일반 유튜브 모드에서 홈·보관함 탭을 `m.youtube.com`의 홈과 `/feed/library`로 연결합니다. 앱 안의 WebKit 화면에서 목록·재생목록·검색·계정 전환을 사용합니다. 국가 제한 메시지에도 일반 YouTube 열기 버튼을 제공하며, 설정에 두 화면의 바로가기를 추가했습니다.
+
+이는 YouTube Music의 지역 제한된 추천·보관함 서버를 복구하는 기능이 아니라 일반 YouTube 화면을 여는 대체 경로입니다. 웹 보관함은 WebKit의 영구 쿠키 저장소를 사용하여 한 번 로그인한 세션을 유지합니다. 네이티브 Google 계정 로그인과 별개이므로 웹에서 같은 계정으로 로그인해야 할 수 있습니다. 비밀번호·쿠키를 앱 코드에서 읽거나 게스트 음원 요청에 전달하지 않습니다.
+
+일반 YouTube의 동영상 링크는 9.44.2에서 확인한 계정 범위의 command responder event로 기존 플레이어에 전달합니다. SPA 방식의 페이지 내 링크 클릭도 처리합니다. 앱 버전에서 이 연결을 지원하지 않거나 responder가 없으면 선택한 동영상을 일반 YouTube 웹 화면에서 엽니다. 이 경로는 재생목록 전체 큐를 네이티브 큐로 가져오지는 않습니다.
+
+일반 유튜브 모드를 끄면 원래 홈·보관함 탭 동작을 사용합니다. 다운로드·탐색 등 다른 탭은 변경하지 않습니다. 홈·보관함 웹 화면의 로그인과 실제 iPhone에서의 네이티브 플레이어 연결은 설치 후 확인이 필요합니다.
+
 ## 호환성과 범위
 
 `YTPlayerService`의 세 요청 메서드, `YTPlaybackRequest.protoRequest`, `YTInnerTubeRequest.unserializedBody`, `YTPlayerResponse._playerData`, 스트림·바이트 범위 프로퍼티를 제공된 포크의 9.44.2 IPA에서 정적으로 확인했습니다. 설치 시 메서드 인자와 반환 형식을 확인하고, 재생 성공 enum은 해당 앱의 protobuf descriptor에서 조회합니다. 기존 응답의 복사본에 스트림을 적용하여 큐·메타데이터·플레이어 설정을 보존합니다.
@@ -23,6 +33,7 @@ Laya의 별도 검색 화면·애드온·무손실 소스·삭제된 공식 음�
 ```sh
 xcrun clang -Wno-nullability-completeness -fobjc-arc -fblocks -framework Foundation tests/youtube/harness.m -o /tmp/ytmu-youtube-check
 /tmp/ytmu-youtube-check
+node tests/youtube/catalog-clicks.js
 python3 -m unittest discover -s tests/packaging -v
 xcrun clang -fobjc-arc -fblocks -framework Foundation tests/nowplaying/harness.m -o /tmp/ytmu-nowplaying-check
 /tmp/ytmu-nowplaying-check

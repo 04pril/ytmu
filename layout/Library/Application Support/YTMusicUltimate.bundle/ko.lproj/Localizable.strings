@@ -95,7 +95,7 @@
 "APPLY_MESSAGE" = "변경 사항을 적용하기 위해 YouTube Music이 종료됩니다. 계속하시겠습니까?";
 "CANCEL" = "취소";
 "YES" = "예";
-"REGIONAL_RESTRICTION" = "현재 계신 국가에서는 YouTube Music을 이용할 수 없는 것 같습니다.\n\nVPN을 사용해 접속해 주세요.";
+"REGIONAL_RESTRICTION" = "현재 국가에서 YouTube Music 목록을 제공하지 않습니다.\n\n홈·보관함 탭이나 YTMusicUltimate 설정의 일반 YouTube 메뉴에서 이용해 주세요.";
 
 "DONT_RUSH" = "서두르지 마세요";
 "DONT_RUSH_DESC" = "링크를 가져오려면 곡을 먼저 재생해야 합니다";
@@ -123,3 +123,6 @@
 
 "REGULAR_YOUTUBE_PLAYBACK" = "일반 유튜브로 재생";
 "REGULAR_YOUTUBE_PLAYBACK_DESC" = "Laya처럼 일반 유튜브에서 음원을 직접 가져옵니다. 프록시 없이 기존 플레이어와 큐를 사용합니다. 다음 곡부터 적용됩니다.";
+
+"REGULAR_YOUTUBE_HOME" = "일반 YouTube 홈";
+"REGULAR_YOUTUBE_LIBRARY" = "일반 YouTube 보관함";

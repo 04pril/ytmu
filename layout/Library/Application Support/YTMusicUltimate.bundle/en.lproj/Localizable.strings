@@ -95,7 +95,7 @@
 "APPLY_MESSAGE" = "This action will close YouTube Music to apply changes. Are you sure?";
 "CANCEL" = "Cancel";
 "YES" = "Yes";
-"REGIONAL_RESTRICTION" = "Looks like YouTube Music restricted in your country.\n\n Please use VPN to get access to YouTube Music.";
+"REGIONAL_RESTRICTION" = "YouTube Music does not provide this catalog in your country.\n\nUse the Home or Library tab, or open regular YouTube from YTMusicUltimate settings.";
 
 "DONT_RUSH" = "Don't rush brilliance";
 "DONT_RUSH_DESC" = "Required to play the song to extract the link";
@@ -123,3 +123,6 @@
 
 "REGULAR_YOUTUBE_PLAYBACK" = "Regular YouTube playback";
 "REGULAR_YOUTUBE_PLAYBACK_DESC" = "Get audio directly from regular YouTube, as in Laya. Uses the existing player and queue without an app proxy. Applies to the next track.";
+
+"REGULAR_YOUTUBE_HOME" = "Regular YouTube Home";
+"REGULAR_YOUTUBE_LIBRARY" = "Regular YouTube Library";

@@ -1,4 +1,5 @@
 #import "YTMUltimateSettingsController.h"
+#import "../RegularYouTube/YTMUYouTubeCatalogController.h"
 
 @implementation YTMUltimateSettingsController
 
@@ -77,7 +78,7 @@
         case 0:
             return 1;
         case 1:
-            return 5;
+            return 7;
         case 2:
             return 1;
         case 3:
@@ -127,7 +128,9 @@
             @{@"title": LOC(@"PLAYER_SETTINGS"), @"image": @"play.rectangle"},
             @{@"title": LOC(@"THEME_SETTINGS"), @"image": @"paintbrush"},
             @{@"title": LOC(@"NAVBAR_SETTINGS"), @"image": @"sidebar.trailing"},
-            @{@"title": LOC(@"TABBAR_SETTINGS"), @"image": @"dock.rectangle"}
+            @{@"title": LOC(@"TABBAR_SETTINGS"), @"image": @"dock.rectangle"},
+            @{@"title": LOC(@"REGULAR_YOUTUBE_HOME"), @"image": @"house"},
+            @{@"title": LOC(@"REGULAR_YOUTUBE_LIBRARY"), @"image": @"books.vertical"}
         ];
 
 
@@ -221,6 +224,8 @@
         if (indexPath.row >= 0 && indexPath.row < controllers.count) {
             UIViewController *controller = [[controllers[indexPath.row] alloc] init];
             [self.navigationController pushViewController:controller animated:YES];
+        } else if (indexPath.row == 5 || indexPath.row == 6) {
+            YTMUShowYouTubeCatalog(self, indexPath.row == 5 ? @"FEmusic_home" : @"FEmusic_library_landing", nil);
         }
     }
 

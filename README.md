@@ -65,6 +65,8 @@ The YouTube Music widget is an app extension. It needs to be included in the IPA
 
 음원은 `www.youtube.com`의 게스트 재생 세션에서 가져오고, 실제 음원 바이트를 확인한 뒤 YouTube Music의 기존 플레이어에 전달합니다. 큐와 재생 화면을 그대로 사용하며, 직접 재생에 실패하면 기존 응답 또는 오류를 유지합니다. WireGuard와 앱 프록시 구현·설정·빌드 옵션은 제거했습니다.
 
+**v0.2.1 홈·보관함 수정:** 일반 유튜브 모드에서는 홈·보관함 탭이 앱 안의 일반 YouTube 웹 화면으로 열립니다. YouTube Music 서버가 국가 제한을 반환해도 이 화면에서 탐색할 수 있습니다. 보관함·재생목록은 웹 화면에서 Google 로그인이 한 번 필요할 수 있으며, 웹 로그인은 네이티브 앱 로그인과 별도로 저장됩니다. 곡을 누르면 지원되는 앱 버전에서 기존 플레이어로 전달하고, 전달할 수 없는 경우 웹 화면에서 열립니다. 계정 → YTMusicUltimate 설정에도 일반 YouTube 홈·보관함 바로가기를 추가했습니다.
+
 현재 연결 지점은 YouTube Music **9.44.2**의 클래스와 메서드를 기준으로 확인했습니다. 새 버전에서 내부 구조가 바뀌면 적용을 건너뜁니다. macOS 모의 테스트와 iOS 컴파일을 통과해도 실기기에서 곡 전환·백그라운드·잠금화면·AirPlay를 확인해야 합니다. 지역에서 일반 YouTube 자체가 제공하지 않는 곡의 재생을 보장하지 않습니다.
 
 상위 변경은 매일 `Track upstream changes` 워크플로가 확인하고 업데이트 PR을 만듭니다. 충돌이 있으면 Actions 요약에 기록하며 기존 사용자 변경을 덮어쓰지 않습니다. [구현과 검증](docs/regular-youtube.md)을 참고하세요.

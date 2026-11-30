@@ -54,6 +54,12 @@ static void RefreshCatalogsAfterSelection(void) {
 - (void)didAddResponseViewController { %orig; AttachCatalog(self); }
 %end
 %hook YTMBrowseResponseViewController
+- (void)viewDidLayoutSubviews {
+    %orig;
+    UIViewController *host = self.parentViewController;
+    while (host && ![host isKindOfClass:NSClassFromString(@"YTMBrowseViewController")]) host = host.parentViewController;
+    if (host) AttachCatalog(host);
+}
 - (void)viewDidAppear:(BOOL)animated {
     %orig;
     UIViewController *host = self.parentViewController;

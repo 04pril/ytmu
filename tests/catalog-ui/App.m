@@ -72,6 +72,15 @@ static __weak id LastNativeResponder;
         NSString *path=[NSString stringWithFormat:@"/tmp/ytmu-native-%@.png",name]; [UIImagePNGRepresentation(image) writeToFile:path atomically:YES];
         [native tableView:[native valueForKey:@"table"] didSelectRowAtIndexPath:[NSIndexPath indexPathForRow:0 inSection:0]];
         NSCAssert([LastNativeVideo isEqual:@"abcdefghijk"] && LastNativeResponder==host,@"track selection uses the account-scoped native player event");
+        if([name isEqual:@"home"]) {
+            [(UISearchBar *)[native valueForKey:@"search"] setText:@"검색"];
+            [native setValue:@[@{@"key":@"search",@"title":@"검색 결과",@"rows":@[]}] forKey:@"sections"];
+            [native refreshIfAccountChanged];
+            NSCAssert([[native valueForKey:@"sections"] count]==1,@"layout refresh must not append recents to search results");
+        }
+        [native.view removeFromSuperview];
+        YTMUAttachNativeCatalog(host,identifier);
+        NSCAssert(native.view.superview==response.view && native.parentViewController==response,@"restore native content after the app rebuilds its response view");
         YTMUAttachNativeCatalog(host,@"FEmusic_explore");
         NSCAssert(response.childViewControllers.count==0,@"other native tabs never retain the music overlay");
         NSLog(@"NATIVE_UI_PASS %@: %lu rows, embedded native table, image=%@",name,(unsigned long)count,path);

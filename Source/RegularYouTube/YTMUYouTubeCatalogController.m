@@ -84,7 +84,7 @@ static BOOL NativeMethodMatches(Method method, const char *result, NSArray<NSStr
 - (void)refreshIfAccountChanged {
     if (!self.isViewLoaded) return;
     if (![self.account isEqual:YTMUNativeCatalog.shared.accountKey]) [self reload];
-    else if ([self.page isEqual:@"home"] && !self.loading) {
+    else if ([self.page isEqual:@"home"] && !self.loading && !self.search.text.length) {
         NSArray *recent = YTMUNativeCatalog.shared.recentTracks;
         NSArray *shown;
         for (NSDictionary *section in self.sections) if ([section[@"key"] isEqual:@"recent"]) shown = section[@"rows"];
@@ -192,11 +192,14 @@ void YTMUAttachNativeCatalog(UIViewController *host, NSString *identifier) {
         objc_setAssociatedObject(response, &CatalogChildKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC); child = nil;
     }
     if (!enabled) return;
-    if (child) { [child refreshIfAccountChanged]; [response.view bringSubviewToFront:child.view]; return; }
-    child = [[YTMUYouTubeCatalogController alloc] initWithPage:[identifier isEqual:@"FEmusic_home"] ? @"home" : @"library"]; child.nativeResponder = host;
-    [response addChildViewController:child]; child.view.translatesAutoresizingMaskIntoConstraints = NO; [response.view addSubview:child.view];
+    if (child && child.parentViewController == response && child.view.superview == response.view) { [child refreshIfAccountChanged]; [response.view bringSubviewToFront:child.view]; return; }
+    if (!child) child = [[YTMUYouTubeCatalogController alloc] initWithPage:page];
+    child.nativeResponder = host;
+    BOOL addParent = child.parentViewController != response;
+    if (addParent) { [child willMoveToParentViewController:nil]; [child removeFromParentViewController]; [response addChildViewController:child]; }
+    child.view.translatesAutoresizingMaskIntoConstraints = NO; [response.view addSubview:child.view];
     [NSLayoutConstraint activateConstraints:@[[child.view.topAnchor constraintEqualToAnchor:response.view.safeAreaLayoutGuide.topAnchor], [child.view.bottomAnchor constraintEqualToAnchor:response.view.safeAreaLayoutGuide.bottomAnchor], [child.view.leadingAnchor constraintEqualToAnchor:response.view.leadingAnchor], [child.view.trailingAnchor constraintEqualToAnchor:response.view.trailingAnchor]]];
-    [child didMoveToParentViewController:response]; objc_setAssociatedObject(response, &CatalogChildKey, child, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    if (addParent) [child didMoveToParentViewController:response]; objc_setAssociatedObject(response, &CatalogChildKey, child, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 void YTMUShowYouTubeCatalog(UIViewController *presenter, NSString *pivot, id nativeResponder) {
     if (!IsCatalog(pivot)) return; void (^select)(void) = ^{ SEL selector = NSSelectorFromString(@"selectItemWithPivotIdentifier:"); if ([NativePivot respondsToSelector:selector]) ((void (*)(id, SEL, id))objc_msgSend)(NativePivot, selector, pivot); };

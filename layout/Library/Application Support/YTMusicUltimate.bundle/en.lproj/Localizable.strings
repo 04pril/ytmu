@@ -124,5 +124,5 @@
 "REGULAR_YOUTUBE_PLAYBACK" = "Regular YouTube playback";
 "REGULAR_YOUTUBE_PLAYBACK_DESC" = "Get audio directly from regular YouTube, as in Laya. Uses the existing player and queue without an app proxy. Applies to the next track.";
 
-"REGULAR_YOUTUBE_HOME" = "Regular YouTube Home";
-"REGULAR_YOUTUBE_LIBRARY" = "Regular YouTube Library";
+"REGULAR_YOUTUBE_HOME" = "Go to Home";
+"REGULAR_YOUTUBE_LIBRARY" = "Go to Library";

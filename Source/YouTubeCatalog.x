@@ -1,61 +1,81 @@
 #import <UIKit/UIKit.h>
 #import <objc/runtime.h>
+#import "RegularYouTube/YTMUNativeCatalog.h"
 #import "RegularYouTube/YTMURegularYouTube.h"
 #import "RegularYouTube/YTMUYouTubeCatalogController.h"
-#import "RegularYouTube/YTMUYouTubeCatalogRoutes.h"
 #import "Headers/YTPivotBarViewController.h"
-
-@interface YTMLightweightMessageCell : UIView
-@end
-
-static __weak UIViewController *CatalogPivot;
+#import "Headers/YTMBrowseViewController.h"
+#import "Headers/YTPlayerViewController.h"
+@interface YTIdentityControllerImpl : NSObject @end
+@interface YTMBrowseResponseViewController : UIViewController @end
+static const char CatalogBrowseIDKey;
 static id CatalogValue(id object, NSString *key) {
     if (![object respondsToSelector:NSSelectorFromString(key)]) return nil;
-    @try { return [object valueForKey:key]; } @catch (__unused NSException *exception) { return nil; }
+    @try { return [object valueForKey:key]; } @catch (__unused NSException *error) { return nil; }
 }
-
-%hook YTPivotBarViewController
-- (void)viewDidAppear:(BOOL)animated {
-    CatalogPivot = self;
-    %orig;
+static NSString *CatalogBrowseID(id host) {
+    NSString *identifier = objc_getAssociatedObject(host, &CatalogBrowseIDKey);
+    if (!identifier) identifier = CatalogValue(CatalogValue(CatalogValue(host, @"navigationEndpoint"), @"browseEndpoint"), @"browseId");
+    return [identifier isKindOfClass:NSString.class] ? identifier : nil;
 }
-- (void)selectItemWithPivotIdentifier:(NSString *)identifier {
-    CatalogPivot = self;
-    %orig;
-    if (YTMURegularYouTubeEnabled() && YTMUYouTubeCatalogURL(identifier))
-        YTMUShowYouTubeCatalog(self, identifier, self);
+static void AttachCatalog(UIViewController *host) { YTMUAttachNativeCatalog(host, CatalogBrowseID(host)); }
+static void AttachVisibleCatalogs(UIViewController *controller, NSUInteger depth) {
+    if (!controller || depth > 12) return;
+    if ([controller isKindOfClass:NSClassFromString(@"YTMBrowseViewController")]) AttachCatalog(controller);
+    for (UIViewController *child in controller.childViewControllers) AttachVisibleCatalogs(child, depth + 1);
 }
-- (void)didTapItemWithRenderer:(id)renderer {
-    CatalogPivot = self;
-    %orig;
-    NSString *identifier = CatalogValue(renderer, @"pivotIdentifier") ?:
-        CatalogValue(CatalogValue(renderer, @"pivotBarItemRenderer"), @"pivotIdentifier");
-    if (YTMURegularYouTubeEnabled() && YTMUYouTubeCatalogURL(identifier))
-        YTMUShowYouTubeCatalog(self, identifier, self);
+static void RefreshCatalogsAfterSelection(void) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        id navigation = CatalogValue(UIApplication.sharedApplication.delegate, @"navigation");
+        UIViewController *visible = CatalogValue(navigation, @"visibleViewController");
+        if (!visible) visible = UIApplication.sharedApplication.keyWindow.rootViewController;
+        AttachVisibleCatalogs(visible, 0);
+    });
+}
+%hook YTIdentityControllerImpl
+- (id)activeIdentity {
+    YTMUCatalogObserveIdentityProvider(self);
+    return %orig;
 }
 %end
-
-// Also cover an already-visible, region-blocked home restored before the tab
-// selection hooks fire. Add a real action instead of merely hiding the error.
-%hook YTMLightweightMessageCell
-- (void)setRenderer:(id)renderer {
+%hook YTPivotBarViewController
+- (void)viewDidAppear:(BOOL)animated { YTMUCatalogSetPivot(self); %orig; RefreshCatalogsAfterSelection(); }
+- (void)selectItemWithPivotIdentifier:(NSString *)identifier { YTMUCatalogSetPivot(self); %orig; RefreshCatalogsAfterSelection(); }
+%end
+%hook YTMBrowseViewController
+- (void)loadWithRequest:(id)request {
+    id body = CatalogValue(request, @"unserializedBody") ?: CatalogValue(request, @"protoRequest") ?: request;
+    NSString *identifier = CatalogValue(body, @"browseId");
+    if ([identifier isKindOfClass:NSString.class]) objc_setAssociatedObject(self, &CatalogBrowseIDKey, identifier, OBJC_ASSOCIATION_COPY_NONATOMIC);
     %orig;
-    id icon = CatalogValue(renderer, @"icon");
-    if (YTMURegularYouTubeEnabled() && [CatalogValue(icon, @"iconType") integerValue] == 187) {
-        id message = CatalogValue(self, @"messageView");
-        if (!message && class_getInstanceVariable([self class], "_messageView")) message = [self valueForKey:@"_messageView"];
-        if ([message respondsToSelector:NSSelectorFromString(@"setButtonTitle:")])
-            [message setValue:([NSLocale.preferredLanguages.firstObject hasPrefix:@"ko"] ? @"일반 YouTube 열기" : @"Open regular YouTube") forKey:@"buttonTitle"];
-    }
+    dispatch_async(dispatch_get_main_queue(), ^{ AttachCatalog(self); });
 }
-- (void)messageViewDidTapButton:(id)message {
-    id renderer = CatalogValue(self, @"renderer");
-    if (YTMURegularYouTubeEnabled() && CatalogPivot &&
-        [CatalogValue(CatalogValue(renderer, @"icon"), @"iconType") integerValue] == 187) {
-        NSString *pivot = CatalogValue(CatalogPivot, @"selectedPivotIdentifier");
-        YTMUShowYouTubeCatalog(CatalogPivot, YTMUYouTubeCatalogURL(pivot) ? pivot : @"FEmusic_home", CatalogPivot);
-        return;
-    }
+- (void)viewDidAppear:(BOOL)animated { %orig; AttachCatalog(self); }
+- (void)didAddResponseViewController { %orig; AttachCatalog(self); }
+%end
+%hook YTMBrowseResponseViewController
+- (void)viewDidAppear:(BOOL)animated {
     %orig;
+    UIViewController *host = self.parentViewController;
+    while (host && ![host isKindOfClass:NSClassFromString(@"YTMBrowseViewController")]) host = host.parentViewController;
+    if (host) AttachCatalog(host);
+}
+%end
+%hook YTPlayerViewController
+- (void)setPlayerResponse:(id)response {
+    %orig;
+    id data = CatalogValue(response, @"playerData");
+    id details = CatalogValue(data, @"videoDetails");
+    NSString *identifier = CatalogValue(details, @"videoId");
+    NSString *title = CatalogValue(details, @"title");
+    if (YTMUYouTubeVideoIDIsValid(identifier) && title.length) {
+        NSArray *pictures = CatalogValue(CatalogValue(details, @"thumbnail"), @"thumbnailsArray");
+        NSString *art = CatalogValue(pictures.lastObject, @"url") ?: @"";
+        NSURL *url = [NSURL URLWithString:art];
+        if (![url.scheme isEqual:@"https"] || ![@[@"i.ytimg.com", @"i9.ytimg.com"] containsObject:url.host]) art = @"";
+        NSDictionary *track = @{@"id":identifier, @"kind":@"track", @"title":title,
+            @"artist":CatalogValue(details, @"author") ?: @"", @"art":art, @"duration":@"", @"musicType":@""};
+        dispatch_async(dispatch_get_main_queue(), ^{ [YTMUNativeCatalog.shared rememberTrack:track]; });
+    }
 }
 %end

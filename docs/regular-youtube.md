@@ -10,15 +10,19 @@ Laya의 `IosRegularYouTube`와 같은 `VISIONOS 0.1` 프로필을 사용하여 `
 
 동일 곡의 동시 요청은 공유하고, 검증한 주소는 만료 30초 전까지 최대 5분간 캐시합니다. 세션 오류 때 게스트 세션을 한 번만 새로 받습니다. 직접 재생 실패나 지원하지 않는 앱 내부 구조에서는 원래 응답/오류를 유지합니다. 요청마다 곡 ID를 검증하며 다른 곡으로 임의 대체하지 않습니다.
 
-## 홈·보관함 지역 제한 수정 (v0.2.1)
+## 네이티브 홈·보관함 (v0.3)
 
-v0.2에서는 재생 요청만 일반 YouTube로 연결했으므로 홈·보관함의 YouTube Music 목록 요청에는 국가 제한이 남아 있었습니다. v0.2.1은 일반 유튜브 모드에서 홈·보관함 탭을 `m.youtube.com`의 홈과 `/feed/library`로 연결합니다. 앱 안의 WebKit 화면에서 목록·재생목록·검색·계정 전환을 사용합니다. 국가 제한 메시지에도 일반 YouTube 열기 버튼을 제공하며, 설정에 두 화면의 바로가기를 추가했습니다.
+기존 YouTube Music의 홈·보관함 탭 본문에 UIKit 음악 목록을 붙입니다. 앱의 상단 계정 메뉴·하단 탭·플레이어를 유지하며, 별도 웹 페이지·웹 로그인·웹 전용 툴바를 사용하지 않습니다. 이전 v0.2.1의 웹 대체 경로는 제거했습니다.
 
-이는 YouTube Music의 지역 제한된 추천·보관함 서버를 복구하는 기능이 아니라 일반 YouTube 화면을 여는 대체 경로입니다. 웹 보관함은 WebKit의 영구 쿠키 저장소를 사용하여 한 번 로그인한 세션을 유지합니다. 네이티브 Google 계정 로그인과 별개이므로 웹에서 같은 계정으로 로그인해야 할 수 있습니다. 비밀번호·쿠키를 앱 코드에서 읽거나 게스트 음원 요청에 전달하지 않습니다.
+홈은 라야의 대체 홈 방식처럼 최근 재생·좋아요한 음악·내 재생목록으로 구성합니다. 보관함은 좋아요한 음악과 재생목록을 구분합니다. 제목·아티스트·앨범 이미지·길이를 네이티브 셀로 표시하고, 음악 검색과 재생목록 상세, 다음 페이지 불러오기를 제공합니다. 최근 재생은 계정별로 저장합니다.
 
-일반 YouTube의 동영상 링크는 9.44.2에서 확인한 계정 범위의 command responder event로 기존 플레이어에 전달합니다. SPA 방식의 페이지 내 링크 클릭도 처리합니다. 앱 버전에서 이 연결을 지원하지 않거나 responder가 없으면 선택한 동영상을 일반 YouTube 웹 화면에서 엽니다. 이 경로는 재생목록 전체 큐를 네이티브 큐로 가져오지는 않습니다.
+`YTIdentityControllerImpl.activeIdentity`에서 현재 앱 계정의 인증 객체를 관찰하고, 해당 객체의 `authorizeRequest:completionHandler:`로 `youtubei.googleapis.com`의 일반 YouTube `IOS` 클라이언트 요청을 인증합니다. 별도 토큰을 디스크에 저장하거나 브라우저 쿠키를 읽지 않습니다. Google API 요청의 리다이렉트는 거부합니다. 계정이 바뀌면 이전 응답을 버리고 목록을 다시 읽습니다.
 
-일반 유튜브 모드를 끄면 원래 홈·보관함 탭 동작을 사용합니다. 다운로드·탐색 등 다른 탭은 변경하지 않습니다. 홈·보관함 웹 화면의 로그인과 실제 iPhone에서의 네이티브 플레이어 연결은 설치 후 확인이 필요합니다.
+재생목록은 `FEplaylist_aggregation`, 좋아요는 `VLLL`, 목록 상세는 `VL` + 재생목록 ID를 사용합니다. 라야처럼 좋아요 중 Topic·공식 음악으로 확인되지 않은 항목은 일반 YouTube player 메타데이터의 Music 분류로 확인하여 비음악 영상을 제외합니다. 게스트에게는 계정 메뉴에서 로그인하도록 안내하며, 음악 검색과 로컬 최근 재생은 사용할 수 있습니다.
+
+클래스와 인증 메서드의 구조는 9.44.2 바이너리에서 확인했습니다. 실제 일반 YouTube iOS 검색 응답 파싱, 모의 계정의 인증·계정 전환·목록·메타데이터 필터링을 테스트했습니다. UIKit 화면은 Mac Catalyst의 모의 계정으로 실행·렌더링하여 확인합니다. 이는 실제 iPhone 계정 인증이나 오디오 재생 성공의 증거는 아닙니다.
+
+일반 유튜브 모드를 끄면 붙인 목록을 제거하고 원래 앱 본문을 사용합니다. 다른 탭은 유지합니다. 앱 내부 재생 연결과 실제 Google 계정의 보관함 동기화는 설치 후 확인해야 합니다.
 
 ## 호환성과 범위
 
@@ -33,7 +37,8 @@ Laya의 별도 검색 화면·애드온·무손실 소스·삭제된 공식 음�
 ```sh
 xcrun clang -Wno-nullability-completeness -fobjc-arc -fblocks -framework Foundation tests/youtube/harness.m -o /tmp/ytmu-youtube-check
 /tmp/ytmu-youtube-check
-node tests/youtube/catalog-clicks.js
+xcrun clang -Wno-nullability-completeness -fobjc-arc -fblocks -framework Foundation tests/youtube/native-catalog.m -o /tmp/ytmu-native-catalog-check
+/tmp/ytmu-native-catalog-check
 python3 -m unittest discover -s tests/packaging -v
 xcrun clang -fobjc-arc -fblocks -framework Foundation tests/nowplaying/harness.m -o /tmp/ytmu-nowplaying-check
 /tmp/ytmu-nowplaying-check
@@ -56,3 +61,14 @@ python3 scripts/check-widgets.py ORIGINAL.ipa output/YTMusicUltimate_DirectYouTu
 ```
 
 `--tweak`에는 이 저장소에서 전체 빌드한 dylib를 지정해야 합니다. 패키저는 새 직접 재생 클래스가 없거나 기존 프록시 클래스가 남은 파일을 거부합니다. 결과 IPA는 설치 도구에서 앱·확장·dylib 전체를 다시 서명하세요.
+
+## 네이티브 화면 렌더링 검증
+
+`tests/catalog-ui`는 실제 카탈로그 UIKit 컴포넌트를 Mac Catalyst에서 실행하는 모의 계정 테스트입니다. 원본 앱과 같은 이름의 browse 컨테이너 아래에 목록을 붙이고, 곡 선택의 네이티브 command event 전달과 다른 탭 이동 시 목록 제거를 검증합니다. 홈·보관함 PNG는 `/tmp/ytmu-native-home.png`, `/tmp/ytmu-native-library.png`에 저장합니다. 네트워크와 계정은 모의 객체이며 실제 Google 계정 동기화 테스트와 구분합니다.
+
+```sh
+xcodegen generate --spec tests/catalog-ui/project.yml
+xcodebuild -project tests/catalog-ui/NativeCatalogPreview.xcodeproj -scheme NativeCatalogPreview -configuration Debug -destination 'platform=macOS,variant=Mac Catalyst' -derivedDataPath .build-input/native-ui-derived CODE_SIGNING_ALLOWED=NO build
+codesign --force --sign - --timestamp=none .build-input/native-ui-derived/Build/Products/Debug-maccatalyst/NativeCatalogPreview.app
+open -n .build-input/native-ui-derived/Build/Products/Debug-maccatalyst/NativeCatalogPreview.app
+```

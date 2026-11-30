@@ -16,11 +16,16 @@ jobs:
           "$RUNNER_TEMP/youtube-check"
       - name: Compile playback adapter for iOS
         run: |
-          xcrun --sdk iphoneos clang -target arm64-apple-ios13.0 -isysroot "$(xcrun --sdk iphoneos --show-sdk-path)" -dynamiclib -fobjc-arc -fblocks -framework Foundation -framework UIKit -framework CoreGraphics -framework WebKit Source/RegularYouTube/*.m -o "$RUNNER_TEMP/YTMUYouTubePlayback.dylib"
-      - name: Test in-page catalog video navigation
-        run: node tests/youtube/catalog-clicks.js
+          xcrun --sdk iphoneos clang -target arm64-apple-ios13.0 -isysroot "$(xcrun --sdk iphoneos --show-sdk-path)" -dynamiclib -fobjc-arc -fblocks -framework Foundation -framework UIKit -framework CoreGraphics Source/RegularYouTube/*.m -o "$RUNNER_TEMP/YTMUYouTubePlayback.dylib"
+      - name: Test native account catalog and parsers
+        run: |
+          xcrun clang -Wno-nullability-completeness -fobjc-arc -fblocks -framework Foundation tests/youtube/native-catalog.m -o "$RUNNER_TEMP/catalog-check"
+          "$RUNNER_TEMP/catalog-check"
       - name: Reject accidentally restored proxy implementation
         run: |
           test ! -d Source/WireGuard
           test ! -d WireGuard
           ! git grep -nE 'YTMUWG|enable_wireguard|WIREGUARD=1' -- Source Makefile .github/workflows/main.yml
+      - name: Keep Home and Library native
+        run: |
+          ! git grep -nE 'WKWebView|WKWebsiteDataStore|WKScriptMessageHandler|m.youtube.com' -- Source/RegularYouTube Source/YouTubeCatalog.x

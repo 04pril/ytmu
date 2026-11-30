@@ -1,10 +1,9 @@
 #import <UIKit/UIKit.h>
-#import <WebKit/WebKit.h>
-
-@interface YTMUYouTubeCatalogController : UIViewController <WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler>
+@interface YTMUYouTubeCatalogController : UIViewController <UITableViewDataSource, UITableViewDelegate, UISearchBarDelegate>
 @property (nonatomic, weak) id nativeResponder;
-- (instancetype)initWithURL:(NSURL *)url;
-- (void)openURL:(NSURL *)url;
+- (instancetype)initWithPage:(NSString *)page;
+- (void)refreshIfAccountChanged;
 @end
-
+void YTMUCatalogSetPivot(UIViewController *pivot);
+void YTMUAttachNativeCatalog(UIViewController *host, NSString *identifier);
 void YTMUShowYouTubeCatalog(UIViewController *presenter, NSString *pivot, id nativeResponder);

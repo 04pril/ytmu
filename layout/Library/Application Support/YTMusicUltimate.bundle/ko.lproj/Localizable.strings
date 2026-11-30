@@ -124,5 +124,5 @@
 "REGULAR_YOUTUBE_PLAYBACK" = "일반 유튜브로 재생";
 "REGULAR_YOUTUBE_PLAYBACK_DESC" = "Laya처럼 일반 유튜브에서 음원을 직접 가져옵니다. 프록시 없이 기존 플레이어와 큐를 사용합니다. 다음 곡부터 적용됩니다.";
 
-"REGULAR_YOUTUBE_HOME" = "일반 YouTube 홈";
-"REGULAR_YOUTUBE_LIBRARY" = "일반 YouTube 보관함";
+"REGULAR_YOUTUBE_HOME" = "홈으로 이동";
+"REGULAR_YOUTUBE_LIBRARY" = "보관함으로 이동";

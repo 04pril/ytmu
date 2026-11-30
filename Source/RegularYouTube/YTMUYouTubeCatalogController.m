@@ -1,228 +1,204 @@
 #import "YTMUYouTubeCatalogController.h"
-#import "YTMUYouTubeCatalogRoutes.h"
+#import "YTMUNativeCatalog.h"
+#import "YTMURegularYouTube.h"
 #import <objc/message.h>
 #import <objc/runtime.h>
-
-static __weak id CatalogNativeResponder;
-
-static NSString *CatalogText(NSString *ko, NSString *en) {
-    return [NSLocale.preferredLanguages.firstObject hasPrefix:@"ko"] ? ko : en;
-}
-
-// WKUserContentController retains its handlers; forward weakly so closing this
-// screen releases the web view and its authenticated browsing session object.
-@interface YTMUCatalogMessageProxy : NSObject <WKScriptMessageHandler>
-@property (nonatomic, weak) id<WKScriptMessageHandler> target;
-@end
-@implementation YTMUCatalogMessageProxy
-- (void)userContentController:(WKUserContentController *)controller didReceiveScriptMessage:(WKScriptMessage *)message {
-    [self.target userContentController:controller didReceiveScriptMessage:message];
-}
-@end
-
-@interface YTMUYouTubeCatalogController ()
-@property NSURL *initialURL;
-@property WKWebView *webView;
-@property UIActivityIndicatorView *spinner;
-@property UILabel *errorLabel;
-@property UIButton *retryButton;
-@property BOOL openingPlayer;
-@end
-
-@implementation YTMUYouTubeCatalogController
-- (instancetype)initWithURL:(NSURL *)url {
-    if ((self = [super init])) _initialURL = url;
-    return self;
-}
-- (void)viewDidLoad {
-    [super viewDidLoad];
-    self.view.backgroundColor = UIColor.systemBackgroundColor;
-    self.navigationItem.title = CatalogText(@"YouTube 홈 · 보관함", @"YouTube Home & Library");
-    self.navigationItem.leftBarButtonItem = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemDone target:self action:@selector(close)];
-    self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemRefresh target:self action:@selector(reload)];
-    WKWebViewConfiguration *configuration = [WKWebViewConfiguration new];
-    configuration.websiteDataStore = WKWebsiteDataStore.defaultDataStore;
-    configuration.allowsInlineMediaPlayback = YES;
-    YTMUCatalogMessageProxy *proxy = [YTMUCatalogMessageProxy new];
-    proxy.target = self;
-    [configuration.userContentController addScriptMessageHandler:proxy name:@"ytmuVideo"];
-    // YouTube uses in-page navigation. Capture actual video links before its SPA
-    // changes history without issuing a WKNavigationAction.
-    NSString *script = @"(() => {"
-        "if (!['m.youtube.com','www.youtube.com','youtube.com'].includes(location.hostname)) return;"
-        "document.addEventListener('click', e => {"
-        "const a = e.target.closest && e.target.closest('a[href]'); if (!a) return;"
-        "let u; try { u = new URL(a.href, location.href); } catch (_) { return; }"
-        "if (u.protocol !== 'https:' || !['m.youtube.com','www.youtube.com','youtube.com'].includes(u.hostname)) return;"
-        "const match = /^\\/(shorts|live)\\/([^/]+)$/.exec(u.pathname);"
-        "const id = u.pathname === '/watch' ? u.searchParams.get('v') : (match && match[2]);"
-        "if (!id || !/^[A-Za-z0-9_-]{11}$/.test(id)) return;"
-        "e.preventDefault(); e.stopImmediatePropagation(); window.webkit.messageHandlers.ytmuVideo.postMessage(u.href);"
-        "}, true); })();";
-    [configuration.userContentController addUserScript:[[WKUserScript alloc] initWithSource:script injectionTime:WKUserScriptInjectionTimeAtDocumentStart forMainFrameOnly:YES]];
-    // Browsing and Google sign-in remain first-party. No passwords or account
-    // cookies are read, exported, or given to the guest audio resolver.
-    self.webView = [[WKWebView alloc] initWithFrame:CGRectZero configuration:configuration];
-    self.webView.customUserAgent = @"Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.7 Mobile/15E148 Safari/604.1";
-    self.webView.navigationDelegate = self;
-    self.webView.UIDelegate = self;
-    self.webView.allowsBackForwardNavigationGestures = YES;
-    self.webView.translatesAutoresizingMaskIntoConstraints = NO;
-    [self.view addSubview:self.webView];
-    self.spinner = [[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleMedium];
-    self.spinner.hidesWhenStopped = YES;
-    self.spinner.translatesAutoresizingMaskIntoConstraints = NO;
-    [self.view addSubview:self.spinner];
-    self.errorLabel = [UILabel new];
-    self.errorLabel.numberOfLines = 0;
-    self.errorLabel.textAlignment = NSTextAlignmentCenter;
-    self.errorLabel.translatesAutoresizingMaskIntoConstraints = NO;
-    self.errorLabel.hidden = YES;
-    [self.view addSubview:self.errorLabel];
-    self.retryButton = [UIButton buttonWithType:UIButtonTypeSystem];
-    [self.retryButton setTitle:CatalogText(@"다시 시도", @"Try again") forState:UIControlStateNormal];
-    [self.retryButton addTarget:self action:@selector(reload) forControlEvents:UIControlEventTouchUpInside];
-    self.retryButton.hidden = YES;
-    self.retryButton.translatesAutoresizingMaskIntoConstraints = NO;
-    [self.view addSubview:self.retryButton];
-    [NSLayoutConstraint activateConstraints:@[
-        [self.webView.topAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.topAnchor],
-        [self.webView.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],
-        [self.webView.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],
-        [self.webView.bottomAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.bottomAnchor],
-        [self.spinner.centerXAnchor constraintEqualToAnchor:self.view.centerXAnchor],
-        [self.spinner.centerYAnchor constraintEqualToAnchor:self.view.centerYAnchor],
-        [self.errorLabel.centerXAnchor constraintEqualToAnchor:self.view.centerXAnchor],
-        [self.errorLabel.centerYAnchor constraintEqualToAnchor:self.view.centerYAnchor],
-        [self.errorLabel.widthAnchor constraintLessThanOrEqualToAnchor:self.view.widthAnchor constant:-48],
-        [self.retryButton.centerXAnchor constraintEqualToAnchor:self.view.centerXAnchor],
-        [self.retryButton.topAnchor constraintEqualToAnchor:self.errorLabel.bottomAnchor constant:12]
-    ]];
-    UIBarButtonItem *back = [[UIBarButtonItem alloc] initWithImage:[UIImage systemImageNamed:@"chevron.left"] style:UIBarButtonItemStylePlain target:self action:@selector(back)];
-    UIBarButtonItem *home = [[UIBarButtonItem alloc] initWithTitle:CatalogText(@"홈", @"Home") style:UIBarButtonItemStylePlain target:self action:@selector(home)];
-    UIBarButtonItem *library = [[UIBarButtonItem alloc] initWithTitle:CatalogText(@"보관함", @"Library") style:UIBarButtonItemStylePlain target:self action:@selector(library)];
-    UIBarButtonItem *playlists = [[UIBarButtonItem alloc] initWithTitle:CatalogText(@"재생목록", @"Playlists") style:UIBarButtonItemStylePlain target:self action:@selector(playlists)];
-    UIBarButtonItem *login = [[UIBarButtonItem alloc] initWithTitle:CatalogText(@"계정", @"Account") style:UIBarButtonItemStylePlain target:self action:@selector(login)];
-    UIBarButtonItem *(^space)(void) = ^{ return [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemFlexibleSpace target:nil action:nil]; };
-    self.toolbarItems = @[back, space(), home, space(), library, space(), playlists, space(), login];
-    [self.navigationController setToolbarHidden:NO animated:NO];
-    [self openURL:self.initialURL];
-}
-- (void)openURL:(NSURL *)url {
-    if (!YTMUYouTubeIsFirstPartyPage(url)) return;
-    self.initialURL = url;
-    if (!self.isViewLoaded) return;
-    self.errorLabel.hidden = YES;
-    self.retryButton.hidden = YES;
-    [self.spinner startAnimating];
-    [self.webView loadRequest:[NSURLRequest requestWithURL:url]];
-}
-- (void)close { [self dismissViewControllerAnimated:YES completion:nil]; }
-- (void)reload { [self openURL:self.webView.URL ?: self.initialURL]; }
-- (void)back { if (self.webView.canGoBack) [self.webView goBack]; else [self home]; }
-- (void)home { [self openURL:YTMUYouTubeCatalogURL(@"FEmusic_home")]; }
-- (void)library { [self openURL:YTMUYouTubeCatalogURL(@"FEmusic_library_landing")]; }
-- (void)playlists { [self openURL:[NSURL URLWithString:@"https://m.youtube.com/feed/playlists"]]; }
-- (void)login {
-    [self openURL:[NSURL URLWithString:@"https://accounts.google.com/ServiceLogin?service=youtube&continue=https%3A%2F%2Fm.youtube.com%2Ffeed%2Flibrary"]];
-}
-- (BOOL)playURL:(NSURL *)url {
-    NSString *videoID = YTMUYouTubeVideoIDFromURL(url);
-    if (!videoID || self.openingPlayer) return self.openingPlayer;
-    id responder = self.nativeResponder;
-    Class eventClass = NSClassFromString(@"YTAccountScopedCommandResponderEvent");
-    SEL factory = NSSelectorFromString(@"eventForActiveIdentityInGlobalScopeWithCommand:fromView:displayTitle:firstResponder:");
-    Method method = class_getClassMethod(eventClass, factory);
-    if (!responder || !method || method_getNumberOfArguments(method) != 6) return NO;
-    char type[32]; method_getReturnType(method, type, sizeof(type));
-    if (strcmp(type, "@")) return NO;
-    for (unsigned int i = 2; i < 6; i++) {
-        method_getArgumentType(method, i, type, sizeof(type));
-        if (strcmp(type, "@")) return NO;
-    }
-    id endpoint = [NSClassFromString(@"YTIWatchEndpoint") new];
-    id command = [NSClassFromString(@"YTICommand") new];
-    if (![endpoint respondsToSelector:NSSelectorFromString(@"setVideoId:")] ||
-        ![command respondsToSelector:NSSelectorFromString(@"setWatchEndpoint:")]) return NO;
-    [endpoint setValue:videoID forKey:@"videoId"];
-    // A Music watch-next request for a regular YouTube playlist may be region
-    // gated too. Start the chosen video directly instead of inventing a queue.
-    [command setValue:endpoint forKey:@"watchEndpoint"];
-    id event = ((id (*)(id, SEL, id, id, id, id))objc_msgSend)(eventClass, factory, command, self.view, nil, responder);
-    SEL send = NSSelectorFromString(@"sendWithStrictHandling:");
-    Method sendMethod = class_getInstanceMethod([event class], send);
-    if (!sendMethod || method_getNumberOfArguments(sendMethod) != 3) return NO;
-    method_getReturnType(sendMethod, type, sizeof(type)); if (strcmp(type, "B")) return NO;
-    method_getArgumentType(sendMethod, 2, type, sizeof(type)); if (strcmp(type, "B")) return NO;
-    // A missing responder handler must leave the selected video usable on the
-    // regular YouTube page rather than dismissing back to the regional error.
-    BOOL handled = ((BOOL (*)(id, SEL, BOOL))objc_msgSend)(event, send, NO);
-    if (!handled) return NO;
-    self.openingPlayer = YES;
-    [self dismissViewControllerAnimated:YES completion:^{ self.openingPlayer = NO; }];
+static __weak UIViewController *NativePivot;
+static const char CatalogChildKey;
+static NSString *T(NSString *ko, NSString *en) { return [NSLocale.preferredLanguages.firstObject hasPrefix:@"ko"] ? ko : en; }
+static BOOL IsCatalog(NSString *identifier) { return [@[@"FEmusic_home", @"FEmusic_library_landing"] containsObject:identifier]; }
+static BOOL NativeMethodMatches(Method method, const char *result, NSArray<NSString *> *arguments) {
+    if (!method || method_getNumberOfArguments(method) != arguments.count + 2) return NO;
+    char type[32]; method_getReturnType(method, type, sizeof(type)); if (strcmp(type, result)) return NO;
+    for (NSUInteger i = 0; i < arguments.count; i++) { method_getArgumentType(method, (unsigned int)i + 2, type, sizeof(type)); if (strcmp(type, arguments[i].UTF8String)) return NO; }
     return YES;
 }
-- (void)userContentController:(WKUserContentController *)controller didReceiveScriptMessage:(WKScriptMessage *)message {
-    NSString *origin = message.frameInfo.securityOrigin.host.lowercaseString;
-    if (!message.frameInfo.mainFrame || ![@[@"m.youtube.com", @"www.youtube.com", @"youtube.com"] containsObject:origin] ||
-        ![message.body isKindOfClass:NSString.class]) return;
-    NSURL *url = [NSURL URLWithString:message.body];
-    if (YTMUYouTubeVideoIDFromURL(url) && ![self playURL:url]) [self openURL:url];
-}
-- (void)webView:(WKWebView *)webView decidePolicyForNavigationAction:(WKNavigationAction *)action decisionHandler:(void (^)(WKNavigationActionPolicy))decision {
-    NSURL *url = action.request.URL;
-    if (action.targetFrame && !action.targetFrame.mainFrame) { decision(WKNavigationActionPolicyAllow); return; }
-    if ([url.absoluteString isEqual:@"about:blank"]) { decision(WKNavigationActionPolicyAllow); return; }
-    if (!YTMUYouTubeIsFirstPartyPage(url)) {
-        // Keep Google authentication and browsing in this cookie store. Never
-        // auto-open app links, arbitrary schemes, or a credential lookalike.
-        decision(WKNavigationActionPolicyCancel); return;
-    }
-    if (action.navigationType == WKNavigationTypeLinkActivated && [self playURL:url]) {
-        decision(WKNavigationActionPolicyCancel); return;
-    }
-    decision(WKNavigationActionPolicyAllow);
-}
-- (WKWebView *)webView:(WKWebView *)webView createWebViewWithConfiguration:(WKWebViewConfiguration *)configuration forNavigationAction:(WKNavigationAction *)action windowFeatures:(WKWindowFeatures *)features {
-    if (!action.targetFrame && YTMUYouTubeIsFirstPartyPage(action.request.URL)) {
-        if (![self playURL:action.request.URL]) [self openURL:action.request.URL];
-    }
-    return nil;
-}
-- (void)webView:(WKWebView *)webView didFinishNavigation:(WKNavigation *)navigation {
-    [self.spinner stopAnimating];
-}
-- (void)navigationFailed:(NSError *)error {
-    if (error.code == NSURLErrorCancelled) return;
-    [self.spinner stopAnimating];
-    self.errorLabel.text = CatalogText(@"YouTube를 불러오지 못했습니다. 연결을 확인하고 다시 시도해 주세요.", @"Could not load YouTube. Check your connection and try again.");
-    self.errorLabel.hidden = NO;
-    self.retryButton.hidden = NO;
-}
-- (void)webView:(WKWebView *)webView didFailNavigation:(WKNavigation *)navigation withError:(NSError *)error { [self navigationFailed:error]; }
-- (void)webView:(WKWebView *)webView didFailProvisionalNavigation:(WKNavigation *)navigation withError:(NSError *)error { [self navigationFailed:error]; }
-- (void)webViewWebContentProcessDidTerminate:(WKWebView *)webView { [self reload]; }
+@interface YTMUMusicRowCell : UITableViewCell
+@property UIImageView *art;
+@property UILabel *nameLabel, *artistLabel, *durationLabel;
+@property NSString *artURL;
 @end
-
-void YTMUShowYouTubeCatalog(UIViewController *presenter, NSString *pivot, id responder) {
-    NSURL *url = YTMUYouTubeCatalogURL(pivot);
-    if (!url) return;
-    if (responder) CatalogNativeResponder = responder;
-    dispatch_async(dispatch_get_main_queue(), ^{
-        UIViewController *top = presenter.view.window.rootViewController;
-        if (!top) return;
-        while (top.presentedViewController) top = top.presentedViewController;
-        if ([top isKindOfClass:UINavigationController.class]) {
-            UIViewController *visible = [(UINavigationController *)top topViewController];
-            if ([visible isKindOfClass:YTMUYouTubeCatalogController.class]) {
-                [(YTMUYouTubeCatalogController *)visible openURL:url]; return;
-            }
+@implementation YTMUMusicRowCell
+- (instancetype)initWithStyle:(UITableViewCellStyle)style reuseIdentifier:(NSString *)identifier {
+    if ((self = [super initWithStyle:style reuseIdentifier:identifier])) {
+        self.backgroundColor = UIColor.clearColor;
+        _art = [UIImageView new]; _art.contentMode = UIViewContentModeScaleAspectFill; _art.clipsToBounds = YES; _art.layer.cornerRadius = 10; _art.backgroundColor = UIColor.secondarySystemBackgroundColor;
+        _nameLabel = [UILabel new]; _nameLabel.font = [UIFont systemFontOfSize:16 weight:UIFontWeightSemibold]; _nameLabel.numberOfLines = 2;
+        _artistLabel = [UILabel new]; _artistLabel.font = [UIFont systemFontOfSize:13]; _artistLabel.textColor = UIColor.secondaryLabelColor;
+        _durationLabel = [UILabel new]; _durationLabel.font = [UIFont monospacedDigitSystemFontOfSize:12 weight:UIFontWeightRegular]; _durationLabel.textColor = UIColor.secondaryLabelColor;
+        UIStackView *labels = [[UIStackView alloc] initWithArrangedSubviews:@[_nameLabel, _artistLabel]]; labels.axis = UILayoutConstraintAxisVertical; labels.spacing = 5;
+        for (UIView *view in @[_art, labels, _durationLabel]) { view.translatesAutoresizingMaskIntoConstraints = NO; [self.contentView addSubview:view]; }
+        [_durationLabel setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+        [NSLayoutConstraint activateConstraints:@[
+            [_art.leadingAnchor constraintEqualToAnchor:self.contentView.leadingAnchor constant:20], [_art.centerYAnchor constraintEqualToAnchor:self.contentView.centerYAnchor], [_art.widthAnchor constraintEqualToConstant:56], [_art.heightAnchor constraintEqualToConstant:56],
+            [labels.leadingAnchor constraintEqualToAnchor:_art.trailingAnchor constant:13], [labels.centerYAnchor constraintEqualToAnchor:_art.centerYAnchor], [labels.trailingAnchor constraintLessThanOrEqualToAnchor:_durationLabel.leadingAnchor constant:-12],
+            [_durationLabel.trailingAnchor constraintEqualToAnchor:self.contentView.trailingAnchor constant:-20], [_durationLabel.centerYAnchor constraintEqualToAnchor:_art.centerYAnchor]]];
+        self.accessibilityTraits |= UIAccessibilityTraitButton;
+    } return self;
+}
+@end
+@interface YTMUYouTubeCatalogController ()
+@property NSString *rootPage, *page, *pageTitle, *account;
+@property UITableView *table;
+@property UISearchBar *search;
+@property UISegmentedControl *filter;
+@property UIButton *backButton, *moreButton;
+@property UILabel *heading, *subtitle, *stateLabel;
+@property NSArray<NSDictionary *> *sections;
+@property NSString *continuation;
+@property NSMutableSet *seenContinuations;
+@property NSUInteger generation;
+@property BOOL loading, loadingMore;
+@property UIActivityIndicatorView *spinner;
+@end
+@implementation YTMUYouTubeCatalogController
+- (instancetype)initWithPage:(NSString *)page { if ((self = [super init])) { _rootPage = page; _page = page; _sections = @[]; _seenContinuations = [NSMutableSet set]; } return self; }
+- (void)viewDidLoad {
+    [super viewDidLoad]; self.view.backgroundColor = UIColor.systemBackgroundColor;
+    self.table = [[UITableView alloc] initWithFrame:CGRectZero style:UITableViewStylePlain]; self.table.backgroundColor = UIColor.systemBackgroundColor;
+    self.table.separatorStyle = UITableViewCellSeparatorStyleNone; self.table.dataSource = self; self.table.delegate = self; self.table.rowHeight = 78;
+    [self.table registerClass:YTMUMusicRowCell.class forCellReuseIdentifier:@"music"]; self.table.translatesAutoresizingMaskIntoConstraints = NO; [self.view addSubview:self.table];
+    [NSLayoutConstraint activateConstraints:@[[self.table.topAnchor constraintEqualToAnchor:self.view.topAnchor], [self.table.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor], [self.table.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor], [self.table.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor]]];
+    self.table.refreshControl = [UIRefreshControl new]; [self.table.refreshControl addTarget:self action:@selector(reload) forControlEvents:UIControlEventValueChanged];
+    self.heading = [UILabel new]; self.heading.font = [UIFont systemFontOfSize:30 weight:UIFontWeightBold];
+    self.subtitle = [UILabel new]; self.subtitle.font = [UIFont systemFontOfSize:13]; self.subtitle.textColor = UIColor.secondaryLabelColor;
+    self.search = [UISearchBar new]; self.search.placeholder = T(@"음악 검색", @"Search music"); self.search.searchBarStyle = UISearchBarStyleMinimal; self.search.delegate = self; self.search.autocapitalizationType = UITextAutocapitalizationTypeNone;
+    self.filter = [[UISegmentedControl alloc] initWithItems:@[T(@"좋아요한 음악", @"Liked music"), T(@"재생목록", @"Playlists")]]; self.filter.selectedSegmentIndex = 0; [self.filter addTarget:self action:@selector(reload) forControlEvents:UIControlEventValueChanged];
+    [self.search.heightAnchor constraintEqualToConstant:48].active = YES;
+    NSLayoutConstraint *filterHeight = [self.filter.heightAnchor constraintEqualToConstant:36];
+    filterHeight.priority = UILayoutPriorityRequired - 1; filterHeight.active = YES;
+    self.backButton = [UIButton buttonWithType:UIButtonTypeSystem]; [self.backButton setTitle:T(@"‹ 돌아가기", @"‹ Back") forState:UIControlStateNormal]; self.backButton.contentHorizontalAlignment = UIControlContentHorizontalAlignmentLeft; [self.backButton addTarget:self action:@selector(back) forControlEvents:UIControlEventTouchUpInside];
+    self.stateLabel = [UILabel new]; self.stateLabel.numberOfLines = 0; self.stateLabel.font = [UIFont systemFontOfSize:14]; self.stateLabel.textColor = UIColor.secondaryLabelColor;
+    self.spinner = [[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleMedium]; self.spinner.hidesWhenStopped = YES;
+    UIStackView *header = [[UIStackView alloc] initWithArrangedSubviews:@[self.backButton, self.heading, self.subtitle, self.search, self.filter, self.spinner, self.stateLabel]];
+    header.axis = UILayoutConstraintAxisVertical; header.spacing = 10; header.layoutMarginsRelativeArrangement = YES; header.directionalLayoutMargins = NSDirectionalEdgeInsetsMake(18,20,12,20); self.table.tableHeaderView = header;
+    self.moreButton = [UIButton buttonWithType:UIButtonTypeSystem]; [self.moreButton setTitle:T(@"더 불러오기", @"Load more") forState:UIControlStateNormal]; self.moreButton.frame = CGRectMake(0,0,300,56); [self.moreButton addTarget:self action:@selector(more) forControlEvents:UIControlEventTouchUpInside];
+    [self reload];
+}
+- (void)viewWillAppear:(BOOL)animated { [super viewWillAppear:animated]; [self refreshIfAccountChanged]; }
+- (void)viewDidLayoutSubviews {
+    [super viewDidLayoutSubviews]; UIView *header = self.table.tableHeaderView;
+    CGFloat height = [header systemLayoutSizeFittingSize:CGSizeMake(self.table.bounds.size.width, UILayoutFittingCompressedSize.height) withHorizontalFittingPriority:UILayoutPriorityRequired verticalFittingPriority:UILayoutPriorityFittingSizeLevel].height;
+    if (fabs(header.frame.size.width - self.table.bounds.size.width) > 1 || fabs(header.frame.size.height - height) > 1) { header.frame = CGRectMake(0,0,self.table.bounds.size.width,height); self.table.tableHeaderView = header; }
+}
+- (void)refreshIfAccountChanged {
+    if (!self.isViewLoaded) return;
+    if (![self.account isEqual:YTMUNativeCatalog.shared.accountKey]) [self reload];
+    else if ([self.page isEqual:@"home"] && !self.loading) {
+        NSArray *recent = YTMUNativeCatalog.shared.recentTracks;
+        NSArray *shown;
+        for (NSDictionary *section in self.sections) if ([section[@"key"] isEqual:@"recent"]) shown = section[@"rows"];
+        if (![shown isEqual:recent]) [self replaceSection:@"recent" title:T(@"최근 재생", @"Recently played") rows:recent];
+    }
+}
+- (void)render {
+    self.backButton.hidden = ![self.page hasPrefix:@"playlist:"]; self.filter.hidden = ![self.page isEqual:@"library"] || self.search.text.length;
+    self.heading.text = self.pageTitle ?: ([self.page isEqual:@"home"] ? T(@"홈", @"Home") : T(@"보관함", @"Library"));
+    self.subtitle.text = YTMUNativeCatalog.shared.accountName.length ? YTMUNativeCatalog.shared.accountName : T(@"내 음악을 한곳에서", @"Your music, in one place");
+    self.stateLabel.hidden = !self.stateLabel.text.length;
+    if (self.loading) [self.spinner startAnimating]; else { [self.spinner stopAnimating]; [self.table.refreshControl endRefreshing]; }
+    self.moreButton.enabled = !self.loadingMore; self.table.tableFooterView = self.continuation.length ? self.moreButton : [UIView new]; [self.table reloadData]; [self.view setNeedsLayout];
+}
+- (void)replaceSection:(NSString *)key title:(NSString *)title rows:(NSArray *)rows {
+    NSMutableArray *sections = self.sections.mutableCopy; NSUInteger index = [sections indexOfObjectPassingTest:^BOOL(NSDictionary *s, NSUInteger i, BOOL *stop) { return [s[@"key"] isEqual:key]; }];
+    NSDictionary *section = @{@"key":key, @"title":title, @"rows":rows ?: @[]};
+    if (index != NSNotFound) sections[index] = section; else if ([key isEqual:@"recent"]) [sections insertObject:section atIndex:0]; else [sections addObject:section];
+    if ([self.page isEqual:@"home"] && !self.search.text.length) {
+        NSArray *order = @[@"recent", @"likes", @"playlists", @"discover"];
+        [sections sortUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) {
+            NSUInteger x = [order indexOfObject:a[@"key"]], y = [order indexOfObject:b[@"key"]];
+            return x == y ? NSOrderedSame : x < y ? NSOrderedAscending : NSOrderedDescending;
+        }];
+    }
+    self.sections = sections; [self render];
+}
+- (BOOL)accepts:(NSUInteger)generation { return self.generation == generation && [self.account isEqual:YTMUNativeCatalog.shared.accountKey]; }
+- (void)reload {
+    NSUInteger generation = ++self.generation; self.account = YTMUNativeCatalog.shared.accountKey; self.sections = @[]; self.continuation = nil; self.loading = YES; self.loadingMore = NO; self.stateLabel.text = @""; [self.seenContinuations removeAllObjects]; [self render];
+    if (self.search.text.length) {
+        [YTMUNativeCatalog.shared search:self.search.text completion:^(NSDictionary *page, NSError *error) { if (![self accepts:generation]) return; self.loading = NO; self.stateLabel.text = error.localizedDescription ?: ([page[@"tracks"] count] ? @"" : T(@"검색 결과가 없습니다.", @"No music found.")); [self replaceSection:@"search" title:T(@"검색 결과", @"Search results") rows:page[@"tracks"]]; }]; return;
+    }
+    if ([self.page isEqual:@"home"]) {
+        [self replaceSection:@"recent" title:T(@"최근 재생", @"Recently played") rows:YTMUNativeCatalog.shared.recentTracks];
+        if (!YTMUNativeCatalog.shared.isSignedIn) {
+            self.stateLabel.text = T(@"계정 메뉴에서 로그인하면 좋아요한 음악과 재생목록을 볼 수 있어요.", @"Sign in from the account menu to see your music and playlists.");
+            [YTMUNativeCatalog.shared search:T(@"공식 음원 official audio", @"official audio music") completion:^(NSDictionary *page, NSError *error) { if (![self accepts:generation]) return; self.loading = NO; if (error && !YTMUNativeCatalog.shared.recentTracks.count) self.stateLabel.text = error.localizedDescription; [self replaceSection:@"discover" title:T(@"음악 둘러보기", @"Discover music") rows:page[@"tracks"]]; }]; return;
         }
-        if (top.isBeingPresented || top.isBeingDismissed) return;
-        YTMUYouTubeCatalogController *catalog = [[YTMUYouTubeCatalogController alloc] initWithURL:url];
-        catalog.nativeResponder = responder ?: CatalogNativeResponder;
-        UINavigationController *navigation = [[UINavigationController alloc] initWithRootViewController:catalog];
-        navigation.modalPresentationStyle = UIModalPresentationFullScreen;
-        [top presentViewController:navigation animated:YES completion:nil];
-    });
+        __block NSUInteger remaining = 2; void (^done)(void) = ^{ if ([self accepts:generation] && --remaining == 0) { self.loading = NO; [self render]; } };
+        [YTMUNativeCatalog.shared likedMusic:nil completion:^(NSDictionary *page, NSError *error) { if (![self accepts:generation]) return; NSArray *rows = page[@"tracks"] ?: @[]; [self replaceSection:@"likes" title:T(@"좋아요한 음악", @"Liked music") rows:[rows subarrayWithRange:NSMakeRange(0,MIN(8,rows.count))]]; if (error) self.stateLabel.text = error.localizedDescription; done(); }];
+        [YTMUNativeCatalog.shared browse:@"FEplaylist_aggregation" continuation:nil completion:^(NSDictionary *page, NSError *error) { if (![self accepts:generation]) return; [self replaceSection:@"playlists" title:T(@"내 재생목록", @"My playlists") rows:page[@"playlists"]]; if (error) self.stateLabel.text = error.localizedDescription; done(); }]; return;
+    }
+    YTMUCatalogCompletion completion = ^(NSDictionary *page, NSError *error) {
+        if (![self accepts:generation]) return; self.loading = NO; self.continuation = page[@"continuation"]; BOOL playlists = [self.page isEqual:@"library"] && self.filter.selectedSegmentIndex == 1;
+        NSArray *rows = page[playlists ? @"playlists" : @"tracks"] ?: @[]; self.stateLabel.text = error.localizedDescription ?: (rows.count ? @"" : T(@"아직 표시할 음악이 없어요. 다음 목록이 있으면 아래에서 불러올 수 있습니다.", @"No music on this page yet. Load the next page below if available.")); [self replaceSection:@"list" title:@"" rows:rows];
+    };
+    if ([self.page hasPrefix:@"playlist:"]) [YTMUNativeCatalog.shared browse:[@"VL" stringByAppendingString:[self.page substringFromIndex:9]] continuation:nil completion:completion];
+    else if (self.filter.selectedSegmentIndex == 1) [YTMUNativeCatalog.shared browse:@"FEplaylist_aggregation" continuation:nil completion:completion];
+    else [YTMUNativeCatalog.shared likedMusic:nil completion:completion];
+}
+- (void)more {
+    if (!self.continuation.length || self.loadingMore || [self.seenContinuations containsObject:self.continuation]) return;
+    NSString *token = self.continuation; [self.seenContinuations addObject:token]; self.loadingMore = YES; [self render]; NSUInteger generation = self.generation;
+    YTMUCatalogCompletion completion = ^(NSDictionary *page, NSError *error) {
+        if (![self accepts:generation]) return; self.loadingMore = NO;
+        if (error) { [self.seenContinuations removeObject:token]; self.stateLabel.text = error.localizedDescription; [self render]; return; }
+        self.continuation = page[@"continuation"]; BOOL playlists = [self.page isEqual:@"library"] && self.filter.selectedSegmentIndex == 1;
+        NSMutableArray *rows = [self.sections.firstObject[@"rows"] mutableCopy] ?: [NSMutableArray array]; NSMutableSet *ids = [NSMutableSet set]; for (NSDictionary *row in rows) [ids addObject:row[@"id"]];
+        for (NSDictionary *row in page[playlists ? @"playlists" : @"tracks"]) if (![ids containsObject:row[@"id"]]) { [rows addObject:row]; [ids addObject:row[@"id"]]; }
+        self.stateLabel.text = rows.count ? @"" : T(@"이 목록에서 음악을 찾지 못했습니다.", @"No music found on this page."); [self replaceSection:@"list" title:@"" rows:rows];
+    };
+    if ([self.page hasPrefix:@"playlist:"]) [YTMUNativeCatalog.shared browse:[@"VL" stringByAppendingString:[self.page substringFromIndex:9]] continuation:token completion:completion];
+    else if (self.filter.selectedSegmentIndex == 1) [YTMUNativeCatalog.shared browse:@"FEplaylist_aggregation" continuation:token completion:completion];
+    else [YTMUNativeCatalog.shared likedMusic:token completion:completion];
+}
+- (void)back { self.page = self.rootPage; self.pageTitle = nil; self.search.text = @""; [self reload]; }
+- (void)searchBar:(UISearchBar *)searchBar textDidChange:(NSString *)text { self.generation++; [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(reload) object:nil]; [self performSelector:@selector(reload) withObject:nil afterDelay:text.length ? 0.4 : 0]; }
+- (void)searchBarSearchButtonClicked:(UISearchBar *)searchBar { [searchBar resignFirstResponder]; [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(reload) object:nil]; [self reload]; }
+- (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView { return self.sections.count; }
+- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section { return [self.sections[section][@"rows"] count]; }
+- (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section { return self.sections[section][@"title"]; }
+- (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)path {
+    YTMUMusicRowCell *cell = [tableView dequeueReusableCellWithIdentifier:@"music" forIndexPath:path]; NSDictionary *row = self.sections[path.section][@"rows"][path.row]; cell.nameLabel.text = row[@"title"]; cell.artistLabel.text = row[@"artist"]; cell.durationLabel.text = [row[@"kind"] isEqual:@"playlist"] ? @"›" : row[@"duration"];
+    cell.art.image = [UIImage systemImageNamed:[row[@"kind"] isEqual:@"playlist"] ? @"music.note.list" : @"music.note"]; cell.artURL = row[@"art"];
+    static NSCache *cache; static dispatch_once_t once; dispatch_once(&once, ^{ cache = [NSCache new]; cache.countLimit = 120; }); UIImage *cached = [cache objectForKey:cell.artURL];
+    if (cached) cell.art.image = cached; else if (cell.artURL.length) { NSString *url = cell.artURL;
+        [[NSURLSession.sharedSession dataTaskWithURL:[NSURL URLWithString:url] completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) { UIImage *image = data.length < 3 * 1024 * 1024 ? [UIImage imageWithData:data] : nil; if (image) { [cache setObject:image forKey:url]; dispatch_async(dispatch_get_main_queue(), ^{ if ([cell.artURL isEqual:url]) cell.art.image = image; }); } }] resume]; }
+    cell.accessibilityLabel = [NSString stringWithFormat:@"%@, %@", row[@"title"], row[@"artist"]]; return cell;
+}
+- (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)path {
+    [tableView deselectRowAtIndexPath:path animated:YES]; NSDictionary *row = self.sections[path.section][@"rows"][path.row];
+    if ([row[@"kind"] isEqual:@"playlist"]) { self.page = [@"playlist:" stringByAppendingString:row[@"id"]]; self.pageTitle = row[@"title"]; self.search.text = @""; [self reload]; return; }
+    id endpoint = [NSClassFromString(@"YTIWatchEndpoint") new], command = [NSClassFromString(@"YTICommand") new]; Class eventClass = NSClassFromString(@"YTAccountScopedCommandResponderEvent");
+    SEL factory = NSSelectorFromString(@"eventForActiveIdentityInGlobalScopeWithCommand:fromView:displayTitle:firstResponder:"), send = NSSelectorFromString(@"sendWithStrictHandling:"); BOOL handled = NO;
+    @try { if (YTMUYouTubeVideoIDIsValid(row[@"id"]) && [endpoint respondsToSelector:NSSelectorFromString(@"setVideoId:")] && [command respondsToSelector:NSSelectorFromString(@"setWatchEndpoint:")] && NativeMethodMatches(class_getClassMethod(eventClass, factory), "@", @[@"@", @"@", @"@", @"@"]) && self.nativeResponder) {
+        [endpoint setValue:row[@"id"] forKey:@"videoId"]; [command setValue:endpoint forKey:@"watchEndpoint"];
+        id event = ((id (*)(id, SEL, id, id, id, id))objc_msgSend)(eventClass, factory, command, self.view, row[@"title"], self.nativeResponder); if (NativeMethodMatches(class_getInstanceMethod([event class], send), "B", @[@"B"])) handled = ((BOOL (*)(id, SEL, BOOL))objc_msgSend)(event, send, NO);
+    } } @catch (__unused NSException *exception) { handled = NO; }
+    if (handled) [YTMUNativeCatalog.shared rememberTrack:row]; else { self.stateLabel.text = T(@"이 앱 버전의 플레이어 연결을 지원하지 않습니다.", @"The player connection is unsupported in this app version."); [self render]; }
+}
+@end
+void YTMUCatalogSetPivot(UIViewController *pivot) { NativePivot = pivot; }
+static UIViewController *FindResponse(UIViewController *parent) {
+    if ([NSStringFromClass(parent.class) isEqual:@"YTMBrowseResponseViewController"]) return parent;
+    for (UIViewController *child in parent.childViewControllers) { UIViewController *found = FindResponse(child); if (found) return found; } return nil;
+}
+void YTMUAttachNativeCatalog(UIViewController *host, NSString *identifier) {
+    if (!host.isViewLoaded) return; UIViewController *response = FindResponse(host); if (!response || !response.isViewLoaded) return;
+    YTMUYouTubeCatalogController *child = objc_getAssociatedObject(response, &CatalogChildKey);
+    BOOL enabled = IsCatalog(identifier) && YTMURegularYouTubeEnabled();
+    NSString *page = [identifier isEqual:@"FEmusic_home"] ? @"home" : @"library";
+    if (child && (!enabled || ![child.rootPage isEqual:page])) {
+        [child willMoveToParentViewController:nil]; [child.view removeFromSuperview]; [child removeFromParentViewController];
+        objc_setAssociatedObject(response, &CatalogChildKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC); child = nil;
+    }
+    if (!enabled) return;
+    if (child) { [child refreshIfAccountChanged]; [response.view bringSubviewToFront:child.view]; return; }
+    child = [[YTMUYouTubeCatalogController alloc] initWithPage:[identifier isEqual:@"FEmusic_home"] ? @"home" : @"library"]; child.nativeResponder = host;
+    [response addChildViewController:child]; child.view.translatesAutoresizingMaskIntoConstraints = NO; [response.view addSubview:child.view];
+    [NSLayoutConstraint activateConstraints:@[[child.view.topAnchor constraintEqualToAnchor:response.view.safeAreaLayoutGuide.topAnchor], [child.view.bottomAnchor constraintEqualToAnchor:response.view.safeAreaLayoutGuide.bottomAnchor], [child.view.leadingAnchor constraintEqualToAnchor:response.view.leadingAnchor], [child.view.trailingAnchor constraintEqualToAnchor:response.view.trailingAnchor]]];
+    [child didMoveToParentViewController:response]; objc_setAssociatedObject(response, &CatalogChildKey, child, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+void YTMUShowYouTubeCatalog(UIViewController *presenter, NSString *pivot, id nativeResponder) {
+    if (!IsCatalog(pivot)) return; void (^select)(void) = ^{ SEL selector = NSSelectorFromString(@"selectItemWithPivotIdentifier:"); if ([NativePivot respondsToSelector:selector]) ((void (*)(id, SEL, id))objc_msgSend)(NativePivot, selector, pivot); };
+    if (presenter.presentingViewController || presenter.navigationController.presentingViewController) [presenter dismissViewControllerAnimated:YES completion:select]; else select();
 }

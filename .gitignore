@@ -15,3 +15,5 @@ output/
 .build-input/
 
 .build-tools/
+
+tests/catalog-ui/*.xcodeproj/

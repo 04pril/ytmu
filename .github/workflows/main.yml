@@ -26,6 +26,12 @@ on:
        required: true
        default: false
 
+      enable_lastfm:
+       description: "Integrate Last.fm Scrobbler (MaxMusic)"
+       type: boolean
+       required: true
+       default: false
+
       enable_wireguard:
        description: "App-local WireGuard (in-app tunnel, iOS 17+, no system VPN)"
        type: boolean
@@ -72,7 +78,7 @@ jobs:
       - name: Hide sensitive inputs
         uses: levibostian/action-hide-sensitive-inputs@v1
         with:
-          exclude_inputs: bundle_id,display_name,enable_rymd,enable_ytmabc,enable_youmusicpip,enable_volumeboostyt,enable_wireguard
+          exclude_inputs: bundle_id,display_name,enable_rymd,enable_ytmabc,enable_youmusicpip,enable_volumeboostyt,enable_lastfm,enable_wireguard
 
       - name: Validate IPA URL
         run: |
@@ -166,7 +172,14 @@ jobs:
 
       - name: Clone Return-YouTube-Music-Dislikes
         if: ${{ inputs.enable_rymd }}
-        run: git clone --quiet --depth=1 https://github.com/PoomSmart/Return-YouTube-Music-Dislikes.git
+        run: |
+          git clone --quiet https://github.com/Mark02-2012/RYMD-MaxMusic.git
+          # The patch below is reviewed against this revision; fail if it no longer applies.
+          git -C RYMD-MaxMusic checkout --quiet 285b244a884a97c52e94988ae26b68c8e6468429
+          git -C RYMD-MaxMusic apply --check "$GITHUB_WORKSPACE/main/patches/rymd-cell-guard.patch"
+          git -C RYMD-MaxMusic apply "$GITHUB_WORKSPACE/main/patches/rymd-cell-guard.patch"
+          git -C RYMD-MaxMusic apply --check "$GITHUB_WORKSPACE/main/patches/rymd-ko.patch"
+          git -C RYMD-MaxMusic apply "$GITHUB_WORKSPACE/main/patches/rymd-ko.patch"
 
       - name: Clone YTMABConfig
         if: ${{ inputs.enable_ytmabc }}
@@ -180,10 +193,18 @@ jobs:
         if: ${{ inputs.enable_volumeboostyt }}
         run: git clone --quiet --depth=1 https://github.com/VasirakCalgux/VolumeBoostYT.git
 
+      - name: Clone Last.fm Scrobbler
+        if: ${{ inputs.enable_lastfm }}
+        run: |
+          git clone --quiet https://github.com/ImMALWARE/ios-yt-music-last.fm.git
+          git -C ios-yt-music-last.fm checkout --quiet 374c73264b226c73888f5fc21504a5b716b75259
+          git -C ios-yt-music-last.fm apply --check "$GITHUB_WORKSPACE/main/patches/lastfm-ko.patch"
+          git -C ios-yt-music-last.fm apply "$GITHUB_WORKSPACE/main/patches/lastfm-ko.patch"
+
       - name: Build Return-YouTube-Music-Dislikes
         if: ${{ inputs.enable_rymd }}
         run: |
-          cd Return-YouTube-Music-Dislikes && make package FINALPACKAGE=1 THEOS_PACKAGE_SCHEME=rootless
+          cd RYMD-MaxMusic && make package FINALPACKAGE=1 THEOS_PACKAGE_SCHEME=rootless
           mv packages/*.deb ../rymd.deb
 
       - name: Build YTMABConfig
@@ -203,6 +224,12 @@ jobs:
         run: |
           cd VolumeBoostYT && make clean package DEBUG=0 FINALPACKAGE=1
           mv packages/*.deb ../volumeboostyt.deb
+
+      - name: Build Last.fm Scrobbler
+        if: ${{ inputs.enable_lastfm }}
+        run: |
+          cd ios-yt-music-last.fm && make clean package DEBUG=0 FINALPACKAGE=1
+          mv packages/*.deb ../lastfm.deb
 
       - name: Set up Go (WireGuard)
         if: ${{ inputs.enable_wireguard }}
@@ -316,7 +343,8 @@ jobs:
           if [ "${{ inputs.enable_rymd }}" = "false" ] && \
              [ "${{ inputs.enable_volumeboostyt }}" = "false" ] && \
              [ "${{ inputs.enable_youmusicpip }}" = "false" ] && \
-             [ "${{ inputs.enable_ytmabc }}" = "false" ]; then
+             [ "${{ inputs.enable_ytmabc }}" = "false" ] && \
+             [ "${{ inputs.enable_lastfm }}" = "false" ]; then
             
             echo "RELEASE_PREFIX=YTMusicUltimate" >> $GITHUB_ENV
           else
@@ -331,12 +359,26 @@ jobs:
         run: |
           cyan -i ytm.ipa -o ${{ env.RELEASE_PREFIX }}_2.4.1_${{ env.YTM_VERSION }}${{ env.WG_SUFFIX }}.ipa -uwf *.deb -n "${{ inputs.display_name }}" -b ${{ inputs.bundle_id }}
 
+      - name: Build and inject widget storage bridge
+        env:
+          BUILT_IPA: ${{ env.RELEASE_PREFIX }}_2.4.1_${{ env.YTM_VERSION }}${{ env.WG_SUFFIX }}.ipa
+        run: |
+          bash main/scripts/build-repair.sh "$RUNNER_TEMP/YTMUPlaybackRepair.dylib" --groups-only
+          python3 main/scripts/patch-repair.py "$BUILT_IPA" "$BUILT_IPA.repaired.ipa" --dylib "$RUNNER_TEMP/YTMUPlaybackRepair.dylib"
+          mv "$BUILT_IPA.repaired.ipa" "$BUILT_IPA"
+
+      - name: Verify widget extensions survived packaging
+        env:
+          BUILT_IPA: ${{ env.RELEASE_PREFIX }}_2.4.1_${{ env.YTM_VERSION }}${{ env.WG_SUFFIX }}.ipa
+        run: python3 main/scripts/check-widgets.py ytm.ipa "$BUILT_IPA"
+
       - name: Determines the Release Tag Prefix
         run: |
           if [ "${{ inputs.enable_rymd }}" = "false" ] && \
              [ "${{ inputs.enable_volumeboostyt }}" = "false" ] && \
              [ "${{ inputs.enable_youmusicpip }}" = "false" ] && \
-             [ "${{ inputs.enable_ytmabc }}" = "false" ]; then
+             [ "${{ inputs.enable_ytmabc }}" = "false" ] && \
+             [ "${{ inputs.enable_lastfm }}" = "false" ]; then
             
             echo "TAG_PREFIX=YTMU" >> $GITHUB_ENV
           else

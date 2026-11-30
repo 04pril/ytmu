@@ -10,17 +10,21 @@ Laya의 `IosRegularYouTube`와 같은 `VISIONOS 0.1` 프로필을 사용하여 `
 
 동일 곡의 동시 요청은 공유하고, 검증한 주소는 만료 30초 전까지 최대 5분간 캐시합니다. 세션 오류 때 게스트 세션을 한 번만 새로 받습니다. 직접 재생 실패나 지원하지 않는 앱 내부 구조에서는 원래 응답/오류를 유지합니다. 요청마다 곡 ID를 검증하며 다른 곡으로 임의 대체하지 않습니다.
 
-## 네이티브 홈·보관함 (v0.3)
+## 네이티브 홈·보관함 (v0.3.1)
 
-기존 YouTube Music의 홈·보관함 탭 본문에 UIKit 음악 목록을 붙입니다. 앱의 상단 계정 메뉴·하단 탭·플레이어를 유지하며, 별도 웹 페이지·웹 로그인·웹 전용 툴바를 사용하지 않습니다. 이전 v0.2.1의 웹 대체 경로는 제거했습니다.
+기존 YouTube Music의 홈·보관함 탭 본문에 UIKit 음악 목록을 붙입니다. 앱의 상단 계정 메뉴·하단 탭·플레이어를 유지하며, 음악 목록은 네이티브 화면이며, 계정 연결에만 Google 로그인 화면을 사용합니다. 이전 v0.2.1의 웹 대체 경로는 제거했습니다.
 
 홈은 라야의 대체 홈 방식처럼 최근 재생·좋아요한 음악·내 재생목록으로 구성합니다. 보관함은 좋아요한 음악과 재생목록을 구분합니다. 제목·아티스트·앨범 이미지·길이를 네이티브 셀로 표시하고, 음악 검색과 재생목록 상세, 다음 페이지 불러오기를 제공합니다. 최근 재생은 계정별로 저장합니다.
 
-`YTIdentityControllerImpl.activeIdentity`에서 현재 앱 계정의 인증 객체를 관찰하고, 해당 객체의 `authorizeRequest:completionHandler:`로 `youtubei.googleapis.com`의 일반 YouTube `IOS` 클라이언트 요청을 인증합니다. 별도 토큰을 디스크에 저장하거나 브라우저 쿠키를 읽지 않습니다. Google API 요청의 리다이렉트는 거부합니다. 계정이 바뀌면 이전 응답을 버리고 목록을 다시 읽습니다.
+v0.3의 네이티브 Music OAuth + IOS 카탈로그 요청은 라야의 동작과 달랐으며 사용자의 비공개 목록을 불러오지 못했습니다. v0.3.1에서는 이를 일반 YouTube WEB 세션으로 교체했습니다.
 
-재생목록은 `FEplaylist_aggregation`, 좋아요는 `VLLL`, 목록 상세는 `VL` + 재생목록 ID를 사용합니다. 라야처럼 좋아요 중 Topic·공식 음악으로 확인되지 않은 항목은 일반 YouTube player 메타데이터의 Music 분류로 확인하여 비음악 영상을 제외합니다. 게스트에게는 계정 메뉴에서 로그인하도록 안내하며, 음악 검색과 로컬 최근 재생은 사용할 수 있습니다.
+홈 또는 보관함의 **YouTube 계정 연결 → Google 로그인 → 이 계정 사용**을 한 번 진행합니다. 로그인 전용 `Source/YouTubeAuth`의 WKWebView는 라야와 같은 Safari 사용자 에이전트를 사용하고, 일반 YouTube에서 로그인 쿠키·ytcfg의 프로필 정보를 수집합니다. Music 지역 제한 페이지를 피하도록 일반 YouTube로 돌아옵니다. 캡처한 세션으로 `FEplaylist_aggregation`을 요청하고 서버의 `loggedOut=false`와 목록 응답을 확인한 후에만 Keychain에 저장합니다. 앱 계정을 전환하면 세션과 최근 재생을 분리하고 이전 응답을 버립니다. 같은 앱 계정에서 웹 계정을 다시 연결해도 이전 요청은 폐기하고 열린 탭을 갱신합니다.
 
-클래스와 인증 메서드의 구조는 9.44.2 바이너리에서 확인했습니다. 실제 일반 YouTube iOS 검색 응답 파싱, 모의 계정의 인증·계정 전환·목록·메타데이터 필터링을 테스트했습니다. UIKit 화면은 Mac Catalyst의 모의 계정으로 실행·렌더링하여 확인합니다. 이는 실제 iPhone 계정 인증이나 오디오 재생 성공의 증거는 아닙니다.
+인증 요청은 라야와 같은 `https://www.youtube.com/youtubei/v1/`의 WEB 클라이언트(ID 1), Cookie, SAPISIDHASH, Origin/X-Origin/Referer, X-Goog-AuthUser와 브랜드 프로필 범위를 사용합니다. SAPISID는 정확한 쿠키 이름과 라야의 우선순위로 선택합니다. 공개 검색과 음원 요청에는 로그인 쿠키를 전송하지 않으며 API 리다이렉트도 따르지 않습니다. 로그인 정보는 Keychain과 WebKit의 로그인 저장소에만 보관하며 로그나 오류 메시지에 포함하지 않습니다.
+
+재생목록은 `FEplaylist_aggregation`의 기본 목록과 영어 Saved 필터를 병합하며 각각의 다음 페이지를 유지합니다. 좋아요는 음악 전용 `VLLM`과 일반 `VLLL`을 병합·중복 제거합니다. 일반 좋아요의 미확인 항목은 player의 Music 분류로 걸러냅니다. 목록 상세는 `VL` + 재생목록 ID를 사용합니다. 로그인 만료·HTTP 오류·목록 누락은 원인을 구분하여 표시합니다.
+
+검증은 실제 공개 WEB 검색, 공개 AAC 음원 바이트 수신, 모의 비공개 계정의 서명·연결 실패·계정 전환·좋아요 병합·Saved 필터·페이지 처리와 UIKit 화면 실행까지입니다. 실제 iPhone Google 로그인과 비공개 계정 목록, 스피커 출력은 이 검증에 포함하지 않습니다. 모의 계정으로 목록을 그린 결과를 실제 사용자 보관함 성공으로 취급하지 않습니다.
 
 일반 유튜브 모드를 끄면 붙인 목록을 제거하고 원래 앱 본문을 사용합니다. 다른 탭은 유지합니다. 앱 내부 재생 연결과 실제 Google 계정의 보관함 동기화는 설치 후 확인해야 합니다.
 
@@ -37,7 +41,7 @@ Laya의 별도 검색 화면·애드온·무손실 소스·삭제된 공식 음�
 ```sh
 xcrun clang -Wno-nullability-completeness -fobjc-arc -fblocks -framework Foundation tests/youtube/harness.m -o /tmp/ytmu-youtube-check
 /tmp/ytmu-youtube-check
-xcrun clang -Wno-nullability-completeness -fobjc-arc -fblocks -framework Foundation tests/youtube/native-catalog.m -o /tmp/ytmu-native-catalog-check
+xcrun clang -Wno-nullability-completeness -fobjc-arc -fblocks -framework Foundation -framework Security tests/youtube/native-catalog.m -o /tmp/ytmu-native-catalog-check
 /tmp/ytmu-native-catalog-check
 python3 -m unittest discover -s tests/packaging -v
 xcrun clang -fobjc-arc -fblocks -framework Foundation tests/nowplaying/harness.m -o /tmp/ytmu-nowplaying-check
@@ -68,7 +72,13 @@ python3 scripts/check-widgets.py ORIGINAL.ipa output/YTMusicUltimate_DirectYouTu
 
 ```sh
 xcodegen generate --spec tests/catalog-ui/project.yml
-xcodebuild -project tests/catalog-ui/NativeCatalogPreview.xcodeproj -scheme NativeCatalogPreview -configuration Debug -destination 'platform=macOS,variant=Mac Catalyst' -derivedDataPath .build-input/native-ui-derived CODE_SIGNING_ALLOWED=NO build
-codesign --force --sign - --timestamp=none .build-input/native-ui-derived/Build/Products/Debug-maccatalyst/NativeCatalogPreview.app
+xcodebuild -project tests/catalog-ui/NativeCatalogPreview.xcodeproj -scheme NativeCatalogPreview -configuration Debug -destination 'platform=macOS,variant=Mac Catalyst' -derivedDataPath .build-input/native-ui-derived CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual build
 open -n .build-input/native-ui-derived/Build/Products/Debug-maccatalyst/NativeCatalogPreview.app
+```
+
+공개 검색을 실제 네트워크로 점검하려면 다음 선택 검사를 실행합니다. 로그인 정보는 필요하지 않습니다.
+
+```sh
+xcrun clang -Wno-nullability-completeness -fobjc-arc -fblocks -framework Foundation -framework Security tests/youtube/live-catalog.m -o /tmp/ytmu-live-catalog
+/tmp/ytmu-live-catalog
 ```

@@ -1,4 +1,5 @@
 #import "YTMUNativeCatalog.h"
+#import "../YouTubeAuth/YTMUWebSession.h"
 #import <objc/message.h>
 #import <objc/runtime.h>
 #import <CommonCrypto/CommonDigest.h>
@@ -17,12 +18,16 @@ static NSDictionary *NDict(id value) { return [value isKindOfClass:NSDictionary.
 @interface YTMUNativeCatalog () <NSURLSessionTaskDelegate>
 @property NSURLSession *session;
 @property (weak) id provider;
+@property NSMutableDictionary *webSessions;
+@property BOOL persistSessions;
+@property NSUInteger webGeneration;
 @end
 @implementation YTMUNativeCatalog
 + (instancetype)shared {
     static YTMUNativeCatalog *client; static dispatch_once_t once;
     dispatch_once(&once, ^{
         client = [[self alloc] initWithSession:nil identityProvider:nil];
+        client.persistSessions = YES;
         NSURLSessionConfiguration *configuration = NSURLSessionConfiguration.ephemeralSessionConfiguration;
         configuration.HTTPCookieStorage = nil; configuration.HTTPShouldSetCookies = NO;
         configuration.URLCredentialStorage = nil;
@@ -31,7 +36,7 @@ static NSDictionary *NDict(id value) { return [value isKindOfClass:NSDictionary.
     }); return client;
 }
 - (instancetype)initWithSession:(NSURLSession *)session identityProvider:(id)provider {
-    if ((self = [super init])) { _session = session; _provider = provider; } return self;
+    if ((self = [super init])) { _session = session; _provider = provider; _webSessions = [NSMutableDictionary dictionary]; } return self;
 }
 - (id)identity { return NGet(self.provider ?: NativeIdentityProvider, @"activeIdentity"); }
 - (NSString *)keyForIdentity:(id)identity {
@@ -40,83 +45,127 @@ static NSDictionary *NDict(id value) { return [value isKindOfClass:NSDictionary.
 }
 - (NSString *)accountKey { return [self keyForIdentity:self.identity]; }
 - (NSString *)accountName { return NGet(NGet(self.identity, @"userProfile"), @"displayName") ?: @""; }
-- (BOOL)isSignedIn { return NGet(self.identity, @"authorization") != nil; }
-- (void)URLSession:(NSURLSession *)session task:(NSURLSessionTask *)task willPerformHTTPRedirection:(NSHTTPURLResponse *)response newRequest:(NSURLRequest *)request completionHandler:(void (^)(NSURLRequest *))completion {
-    // OAuth authorization is scoped to this one Google endpoint, never redirects.
-    completion(nil);
+- (NSDictionary *)webSession {
+    NSString *key = self.accountKey;
+    NSDictionary *session = self.webSessions[key];
+    if (!session && self.persistSessions) { session = YTMUWebSessionRead(key); if (session) self.webSessions[key] = session; }
+    return session;
 }
+- (NSUInteger)sessionRevision { return self.webGeneration; }
+- (BOOL)isSignedIn { return YTMUWebSID(self.webSession[@"cookie"]) != nil; }
+- (void)connectWebSession:(NSDictionary *)session completion:(YTMUCatalogCompletion)completion {
+    NSString *account = self.accountKey;
+    [self request:@"browse" fields:@{@"browseId":@"FEplaylist_aggregation"} webSession:session requireAccount:YES completion:^(NSDictionary *page, NSError *error) {
+        if (error) { completion(nil, error); return; }
+        if (![page[@"authenticated"] boolValue]) { completion(nil, NError(@"YouTube가 로그인 상태를 확인하지 못했습니다. 다시 로그인해 주세요. (auth-unconfirmed)", @"YouTube did not confirm the login. Sign in again. (auth-unconfirmed)")); return; }
+        if (![account isEqual:self.accountKey]) { completion(nil, NError(@"계정이 바뀌었습니다. 다시 연결해 주세요.", @"Account changed. Reconnect.")); return; }
+        if (self.persistSessions && !YTMUWebSessionWrite(account, session)) { completion(nil, NError(@"로그인 정보를 저장하지 못했습니다. 앱 서명을 확인해 주세요.", @"Could not save the login session. Check the app signing.")); return; }
+        self.webSessions[account] = session; self.webGeneration++;
+        completion(page, nil);
+    }];
+}
+- (void)URLSession:(NSURLSession *)session task:(NSURLSessionTask *)task willPerformHTTPRedirection:(NSHTTPURLResponse *)response newRequest:(NSURLRequest *)request completionHandler:(void (^)(NSURLRequest *))completion { completion(nil); }
 - (void)request:(NSString *)endpoint fields:(NSDictionary *)fields requireAccount:(BOOL)requireAccount completion:(YTMUCatalogCompletion)completion {
+    // Public search deliberately stays public, even when the Music app is signed in.
+    [self request:endpoint fields:fields webSession:requireAccount ? self.webSession : nil requireAccount:requireAccount completion:completion];
+}
+- (void)request:(NSString *)endpoint fields:(NSDictionary *)fields webSession:(NSDictionary *)webSession requireAccount:(BOOL)requireAccount completion:(YTMUCatalogCompletion)completion {
+    NSString *account = self.accountKey; NSUInteger generation = self.webGeneration;
     dispatch_async(dispatch_get_main_queue(), ^{
-        id identity = self.identity;
-        id authorization = NGet(identity, @"authorization");
-        NSString *account = [self keyForIdentity:identity];
+        if (![account isEqual:self.accountKey] || generation != self.webGeneration) { completion(nil, NError(@"계정이 바뀌었습니다. 다시 불러와 주세요.", @"Account changed. Refresh the list.")); return; }
+        NSString *cookie = webSession[@"cookie"], *authorization = YTMUWebAuthorization(cookie, (long long)NSDate.date.timeIntervalSince1970);
         if (requireAccount && !authorization) {
-            completion(nil, NError(@"앱의 계정 메뉴에서 Google에 로그인한 뒤 다시 불러와 주세요.", @"Sign in through the app's account menu, then refresh.")); return;
+            completion(nil, NError(@"‘YouTube 계정 연결’을 눌러 목록을 불러올 계정을 연결해 주세요.", @"Tap Connect YouTube to connect the account for your library.")); return;
         }
-        NSString *agent = @"com.google.ios.youtube/21.26.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)";
-        NSMutableDictionary *client = [@{@"clientName":@"IOS", @"clientVersion":@"21.26.4", @"deviceMake":@"Apple",
-            @"deviceModel":@"iPhone16,2", @"osName":@"iPhone", @"osVersion":@"18.3.2.22D82", @"userAgent":agent,
-            @"hl":[NSLocale.preferredLanguages.firstObject componentsSeparatedByString:@"-"].firstObject ?: @"en"} mutableCopy];
+        NSString *version = webSession[@"clientVersion"] ?: @"2.20260708.00.00";
+        NSString *agent = @"Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:140.0) Gecko/20100101 Firefox/140.0";
+        NSMutableDictionary *client = [@{@"clientName":@"WEB", @"clientVersion":version,
+            @"hl":fields[@"catalogLanguage"] ?: ([fields[@"browseId"] isEqual:@"FEplaylist_aggregation"] ? @"en" : ([NSLocale.preferredLanguages.firstObject componentsSeparatedByString:@"-"].firstObject ?: @"en"))} mutableCopy];
         NSString *country = [NSLocale.currentLocale objectForKey:NSLocaleCountryCode]; if (country) client[@"gl"] = country;
-        NSString *visitor = NGet(identity, @"visitorData"); if (visitor.length) client[@"visitorData"] = visitor;
         NSMutableDictionary *context = [@{@"client":client} mutableCopy];
-        NSString *scope = NGet(identity, @"dataSyncID");
-        if ([scope containsString:@"||"]) {
-            NSArray *parts = [scope componentsSeparatedByString:@"||"];
-            scope = [parts.lastObject length] ? parts.lastObject : parts.firstObject;
-        }
-        if (authorization && scope.length) context[@"user"] = @{@"onBehalfOfUser":scope};
-        NSMutableDictionary *body = [fields mutableCopy]; body[@"context"] = context;
-        NSURL *url = [NSURL URLWithString:[@"https://youtubei.googleapis.com/youtubei/v1/" stringByAppendingFormat:@"%@?prettyPrint=false", endpoint]];
+        if (authorization) context[@"user"] = [webSession[@"dataSyncId"] length] ? @{@"onBehalfOfUser":webSession[@"dataSyncId"]} : @{};
+        NSMutableDictionary *body = [fields mutableCopy]; body[@"context"] = context; [body removeObjectForKey:@"catalogLanguage"];
+        NSURL *url = [NSURL URLWithString:[@"https://www.youtube.com/youtubei/v1/" stringByAppendingFormat:@"%@?prettyPrint=false", endpoint]];
         NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:url];
         request.HTTPMethod = @"POST"; request.HTTPShouldHandleCookies = NO;
         request.HTTPBody = [NSJSONSerialization dataWithJSONObject:body options:0 error:nil];
-        [request setValue:@"application/json" forHTTPHeaderField:@"Content-Type"];
-        [request setValue:agent forHTTPHeaderField:@"User-Agent"];
-        [request setValue:@"5" forHTTPHeaderField:@"X-YouTube-Client-Name"];
-        [request setValue:@"21.26.4" forHTTPHeaderField:@"X-YouTube-Client-Version"];
-        NSString *page = NGet(identity, @"pageID"); if (authorization && page.length) [request setValue:page forHTTPHeaderField:@"X-Goog-PageId"];
+        NSDictionary *headers = @{@"Content-Type":@"application/json", @"User-Agent":agent,
+            @"Origin":@"https://www.youtube.com", @"X-Origin":@"https://www.youtube.com", @"Referer":@"https://www.youtube.com/",
+            @"X-YouTube-Client-Name":@"1", @"X-YouTube-Client-Version":version};
+        for (NSString *key in headers) [request setValue:headers[key] forHTTPHeaderField:key];
+        if (authorization) {
+            [request setValue:authorization forHTTPHeaderField:@"Authorization"];
+            [request setValue:cookie forHTTPHeaderField:@"Cookie"];
+            [request setValue:webSession[@"authUser"] ?: @"0" forHTTPHeaderField:@"X-Goog-AuthUser"];
+            [request setValue:@"true" forHTTPHeaderField:@"X-Youtube-Bootstrap-Logged-In"];
+            if ([webSession[@"pageId"] length]) [request setValue:webSession[@"pageId"] forHTTPHeaderField:@"X-Goog-PageId"];
+        }
         __block BOOL finished = NO;
         void (^finish)(NSDictionary *, NSError *) = ^(NSDictionary *result, NSError *error) {
             dispatch_async(dispatch_get_main_queue(), ^{
                 if (finished) return; finished = YES;
-                if (![self.accountKey isEqual:account]) completion(nil, NError(@"계정이 바뀌었습니다. 다시 불러와 주세요.", @"Account changed. Refresh the list."));
+                if (![self.accountKey isEqual:account] || generation != self.webGeneration) completion(nil, NError(@"계정이 바뀌었습니다. 다시 불러와 주세요.", @"Account changed. Refresh the list."));
                 else completion(result, error);
             });
         };
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 25 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
             finish(nil, NError(@"목록 요청 시간이 초과됐습니다. 다시 시도해 주세요.", @"Loading timed out. Try again."));
         });
-        void (^send)(NSError *) = ^(NSError *authError) {
-            if (authError) { finish(nil, NError(@"앱 계정 인증에 실패했습니다. 계정 메뉴를 확인해 주세요.", @"Account authorization failed. Check the app's account menu.")); return; }
-            if (authorization && ![request valueForHTTPHeaderField:@"Authorization"].length) {
-                finish(nil, NError(@"앱 계정 인증을 적용하지 못했습니다.", @"Could not authorize the account request.")); return;
+        [[self.session dataTaskWithRequest:request completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
+            NSInteger status = [response isKindOfClass:NSHTTPURLResponse.class] ? [(NSHTTPURLResponse *)response statusCode] : 0;
+            NSDictionary *json = data.length && data.length <= 8 * 1024 * 1024 ? NDict([NSJSONSerialization JSONObjectWithData:data options:0 error:nil]) : @{};
+            id loginState = NDict(NDict(json[@"responseContext"])[@"mainAppWebResponseContext"])[@"loggedOut"];
+            BOOL hasLoginState = [loginState respondsToSelector:@selector(boolValue)];
+            BOOL loggedOut = hasLoginState && [loginState boolValue];
+            if (requireAccount && (loggedOut || status == 401 || status == 403)) {
+                finish(nil, NError([NSString stringWithFormat:@"YouTube 계정 연결을 다시 확인해 주세요. (%@, HTTP %ld%@)", endpoint, (long)status, loggedOut ? @", loggedOut" : @""],
+                    [NSString stringWithFormat:@"Reconnect YouTube. (%@, HTTP %ld%@)", endpoint, (long)status, loggedOut ? @", loggedOut" : @""])); return;
             }
-            [[self.session dataTaskWithRequest:request completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
-                NSInteger status = [(NSHTTPURLResponse *)response statusCode];
-                NSDictionary *json = data.length && data.length <= 8 * 1024 * 1024 ? NDict([NSJSONSerialization JSONObjectWithData:data options:0 error:nil]) : @{};
-                if (error || status != 200 || !json.count || json[@"error"]) {
-                    finish(nil, NError(@"음악 목록을 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.", @"Could not load music. Try again shortly.")); return;
-                }
-                if ([endpoint isEqual:@"player"]) { finish(json, nil); return; }
-                NSDictionary *result = @{@"tracks":YTMUCatalogParseRows(json, NO), @"playlists":YTMUCatalogParseRows(json, YES),
-                    @"continuation":YTMUCatalogContinuation(json) ?: @""};
-                finish(result, nil);
-            }] resume];
-        };
-        if (!authorization) { send(nil); return; }
-        SEL authorize = NSSelectorFromString(@"authorizeRequest:completionHandler:");
-        Method method = class_getInstanceMethod([authorization class], authorize);
-        char type[32];
-        BOOL supported = method && method_getNumberOfArguments(method) == 4;
-        if (supported) { method_getReturnType(method, type, sizeof(type)); supported = !strcmp(type, "v"); }
-        if (supported) { method_getArgumentType(method, 2, type, sizeof(type)); supported = !strcmp(type, "@"); }
-        if (supported) { method_getArgumentType(method, 3, type, sizeof(type)); supported = !strcmp(type, "@?"); }
-        if (!supported) { finish(nil, NError(@"이 앱 버전의 계정 연결을 지원하지 않습니다.", @"This app version's account interface is unsupported.")); return; }
-        ((void (*)(id, SEL, id, id))objc_msgSend)(authorization, authorize, request, send);
+            if (error || status != 200 || !json.count || json[@"error"]) {
+                // Only operation/status/error code are shown. Never expose cookies or account data.
+                NSString *reason = error ? [NSString stringWithFormat:@"network %ld", (long)error.code] : [NSString stringWithFormat:@"HTTP %ld, %@", (long)status, json[@"error"] ? @"api-error" : (!json.count ? @"invalid-response" : @"status")];
+                finish(nil, NError([NSString stringWithFormat:@"목록 요청에 실패했습니다. (%@, %@)", endpoint, reason], [NSString stringWithFormat:@"Request failed. (%@, %@)", endpoint, reason])); return;
+            }
+            if ([endpoint isEqual:@"player"]) { finish(json, nil); return; }
+            BOOL content = NO;
+            for (NSString *key in @[@"contents", @"continuationContents", @"onResponseReceivedActions", @"onResponseReceivedEndpoints", @"onResponseReceivedCommands"]) if (json[key]) { content = YES; break; }
+            if (!content) { finish(nil, NError(@"YouTube가 목록을 반환하지 않았습니다. 계정 연결을 확인해 주세요. (browse-content)", @"YouTube returned no list. Check the account connection. (browse-content)")); return; }
+            NSDictionary *result = @{@"tracks":YTMUCatalogParseRows(json, NO), @"playlists":YTMUCatalogParseRows(json, YES),
+                @"continuation":YTMUCatalogContinuation(json) ?: @"", @"savedFilter":YTMUCatalogSavedFilter(json) ?: @{}, @"authenticated":@(authorization && hasLoginState && !loggedOut)};
+            finish(result, nil);
+        }] resume];
     });
 }
+- (void)playlistCollection:(NSString *)continuation completion:(YTMUCatalogCompletion)completion {
+    NSString *account = self.accountKey; NSUInteger generation = self.webGeneration;
+    id decoded = continuation.length ? [NSJSONSerialization JSONObjectWithData:[continuation dataUsingEncoding:NSUTF8StringEncoding] options:0 error:nil] : nil;
+    if (continuation.length && ![decoded isKindOfClass:NSArray.class]) { completion(nil, NError(@"목록을 새로고침해 주세요.", @"Refresh the list.")); return; }
+    NSMutableArray *queue = continuation.length ? [decoded mutableCopy] : [NSMutableArray arrayWithObject:@{@"browseId":@"FEplaylist_aggregation"}];
+    NSMutableArray *rows = [NSMutableArray array], *next = [NSMutableArray array]; NSMutableSet *seen = [NSMutableSet set];
+    __block BOOL loaded = NO; __block NSError *failure; __block void (^pump)(void);
+    pump = ^{
+        if (![account isEqual:self.accountKey] || generation != self.webGeneration) { completion(nil, NError(@"계정이 바뀌었습니다. 다시 불러와 주세요.", @"Account changed. Refresh the list.")); pump = nil; return; }
+        if (!queue.count) {
+            NSString *token = next.count ? [[NSString alloc] initWithData:[NSJSONSerialization dataWithJSONObject:next options:0 error:nil] encoding:NSUTF8StringEncoding] : @"";
+            completion(loaded ? @{@"playlists":rows, @"tracks":@[], @"continuation":token, @"warning":failure.localizedDescription ?: @""} : nil, loaded ? nil : failure); pump = nil; return;
+        }
+        NSMutableDictionary *fields = [queue.firstObject mutableCopy]; [queue removeObjectAtIndex:0];
+        // Saved is an English chip in Laya; keep the same locale for every page.
+        fields[@"catalogLanguage"] = @"en";
+        [self request:@"browse" fields:fields requireAccount:YES completion:^(NSDictionary *page, NSError *error) {
+            if (error) failure = error;
+            if (page) {
+                loaded = YES;
+                for (NSDictionary *row in page[@"playlists"]) if (![seen containsObject:row[@"id"]] && ![@[@"LL", @"LM", @"WL"] containsObject:row[@"id"]]) { [rows addObject:row]; [seen addObject:row[@"id"]]; }
+                if ([page[@"continuation"] length]) [next addObject:@{@"continuation":page[@"continuation"]}];
+                if (!continuation.length && [fields[@"browseId"] isEqual:@"FEplaylist_aggregation"] && !fields[@"params"] && [page[@"savedFilter"] count]) [queue addObject:page[@"savedFilter"]];
+            }
+            pump();
+        }];
+    }; pump();
+}
 - (void)browse:(NSString *)browseID continuation:(NSString *)continuation completion:(YTMUCatalogCompletion)completion {
+    if ([browseID isEqual:@"FEplaylist_aggregation"]) { [self playlistCollection:continuation completion:completion]; return; }
     NSMutableDictionary *fields = [NSMutableDictionary dictionary];
     fields[continuation.length ? @"continuation" : @"browseId"] = continuation.length ? continuation : browseID;
     [self request:@"browse" fields:fields requireAccount:YES completion:completion];
@@ -138,6 +187,7 @@ static NSDictionary *NDict(id value) { return [value isKindOfClass:NSDictionary.
     }];
 }
 - (void)filterLikedRows:(NSDictionary *)page completion:(YTMUCatalogCompletion)completion {
+    NSString *account = self.accountKey; NSUInteger generation = self.webGeneration;
     NSArray *rows = page[@"tracks"] ?: @[];
     NSMutableArray *accepted = [NSMutableArray array];
     NSMutableArray *unknown = [NSMutableArray array];
@@ -148,6 +198,7 @@ static NSDictionary *NDict(id value) { return [value isKindOfClass:NSDictionary.
     __block NSUInteger next = 0, pending = 0; __block BOOL done = NO;
     __block void (^pump)(void);
     pump = ^{
+        if (![account isEqual:self.accountKey] || generation != self.webGeneration) { if (!done) { done = YES; completion(nil, NError(@"계정이 바뀌었습니다. 다시 불러와 주세요.", @"Account changed. Refresh the list.")); } pump = nil; return; }
         while (pending < 4 && next < unknown.count) {
             NSDictionary *row = unknown[next++]; pending++;
             [self request:@"player" fields:@{@"videoId":row[@"id"]} requireAccount:YES completion:^(NSDictionary *metadata, NSError *error) {
@@ -156,7 +207,7 @@ static NSDictionary *NDict(id value) { return [value isKindOfClass:NSDictionary.
                 NSString *musicType = details[@"musicVideoType"];
                 if ([details[@"videoId"] isEqual:row[@"id"]] && ((category && [category caseInsensitiveCompare:@"Music"] == NSOrderedSame) ||
                     [musicType isEqual:@"MUSIC_VIDEO_TYPE_ATV"] || [musicType isEqual:@"MUSIC_VIDEO_TYPE_OMV"] || [details[@"author"] hasSuffix:@" - Topic"])) [accepted addObject:row];
-                pending--; pump();
+                pending--; if (pump) pump();
             }];
         }
         if (!pending && next == unknown.count && !done) {
@@ -169,11 +220,34 @@ static NSDictionary *NDict(id value) { return [value isKindOfClass:NSDictionary.
     }; pump();
 }
 - (void)likedMusic:(NSString *)continuation completion:(YTMUCatalogCompletion)completion {
-    // As in Laya, regular YouTube's likes are filtered using actual music metadata.
-    [self browse:@"VLLL" continuation:continuation completion:^(NSDictionary *page, NSError *error) {
-        if (!page) { completion(nil, error); return; }
-        [self filterLikedRows:page completion:completion];
-    }];
+    NSString *account = self.accountKey; NSUInteger generation = self.webGeneration;
+    NSDictionary *tokens = continuation.length ? NDict([NSJSONSerialization JSONObjectWithData:[continuation dataUsingEncoding:NSUTF8StringEncoding] options:0 error:nil]) : @{};
+    if (continuation.length && !tokens.count) { completion(nil, NError(@"목록을 새로고침해 주세요.", @"Refresh the list.")); return; }
+    __block NSUInteger remaining = 0;
+    NSMutableDictionary *pages = [NSMutableDictionary dictionary], *errors = [NSMutableDictionary dictionary];
+    NSArray *sources = @[@"VLLM", @"VLLL"];
+    for (NSString *source in sources) if (!continuation.length || [tokens[source] length]) remaining++;
+    if (!remaining) { completion(@{@"tracks":@[], @"continuation":@""}, nil); return; }
+    void (^received)(NSString *, NSDictionary *, NSError *) = ^(NSString *source, NSDictionary *page, NSError *error) {
+        if (page) pages[source] = page; if (error) errors[source] = error;
+        if (--remaining) return;
+        if (![account isEqual:self.accountKey] || generation != self.webGeneration) { completion(nil, NError(@"계정이 바뀌었습니다. 다시 불러와 주세요.", @"Account changed. Refresh the list.")); return; }
+        if (!pages.count) { completion(nil, errors[@"VLLL"] ?: errors.allValues.firstObject); return; }
+        NSMutableArray *tracks = [NSMutableArray array]; NSMutableSet *seen = [NSMutableSet set]; NSMutableDictionary *next = [NSMutableDictionary dictionary];
+        for (NSString *key in sources) {
+            for (NSDictionary *row in pages[key][@"tracks"]) if (![seen containsObject:row[@"id"]]) { [tracks addObject:row]; [seen addObject:row[@"id"]]; }
+            if ([pages[key][@"continuation"] length]) next[key] = pages[key][@"continuation"];
+        }
+        NSString *token = next.count ? [[NSString alloc] initWithData:[NSJSONSerialization dataWithJSONObject:next options:0 error:nil] encoding:NSUTF8StringEncoding] : @"";
+        completion(@{@"tracks":tracks, @"continuation":token, @"warning":errors.allValues.firstObject ? [errors.allValues.firstObject localizedDescription] : @""}, nil);
+    };
+    for (NSString *source in sources) {
+        if (continuation.length && ![tokens[source] length]) continue;
+        [self browse:source continuation:tokens[source] completion:^(NSDictionary *page, NSError *error) {
+            if (!page || [source isEqual:@"VLLM"]) { received(source, page, error); return; }
+            [self filterLikedRows:page completion:^(NSDictionary *filtered, NSError *failure) { received(source, filtered, failure); }];
+        }];
+    }
 }
 - (NSString *)recentKey {
     NSData *data = [self.accountKey dataUsingEncoding:NSUTF8StringEncoding]; unsigned char digest[CC_SHA256_DIGEST_LENGTH];

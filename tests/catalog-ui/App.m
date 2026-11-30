@@ -1,4 +1,6 @@
 #import <UIKit/UIKit.h>
+#import <WebKit/WebKit.h>
+#import "../../Source/YouTubeAuth/YTMUYouTubeLoginController.h"
 #define main NativeCatalogFixtureUnitMain
 #include "../../tests/youtube/native-catalog.m"
 #undef main
@@ -45,6 +47,7 @@ static __weak id LastNativeResponder;
     self.provider=[IdentityProvider new]; Account *account=[Account new]; account.userID=@"ytmu-preview-fixture"; account.dataSyncID=@"account-fixture||brand-fixture"; account.authorization=[AccountAuthorization new]; self.provider.activeIdentity=account;
     NSURLSessionConfiguration *configuration=NSURLSessionConfiguration.ephemeralSessionConfiguration; configuration.protocolClasses=@[CatalogProtocol.class];
     self.catalog=[[YTMUNativeCatalog alloc] initWithSession:[NSURLSession sessionWithConfiguration:configuration] identityProvider:self.provider];
+    self.catalog.webSessions[self.catalog.accountKey]=FixtureSession();
     Method shared=class_getClassMethod(YTMUNativeCatalog.class,@selector(shared)); method_setImplementation(shared,imp_implementationWithBlock(^id(id cls){return self.catalog;}));
     [NSUserDefaults.standardUserDefaults setObject:@{@"YTMUltimateIsEnabled":@YES,@"regularYouTubePlayback":@YES} forKey:@"YTMUltimate"];
     [self.catalog rememberTrack:YTMUCatalogParseRows(@{@"contents":@[Video(@"abcdefghijk",@"가수 - Topic")]},NO).firstObject];
@@ -85,7 +88,17 @@ static __weak id LastNativeResponder;
         NSCAssert(response.childViewControllers.count==0,@"other native tabs never retain the music overlay");
         NSLog(@"NATIVE_UI_PASS %@: %lu rows, embedded native table, image=%@",name,(unsigned long)count,path);
         [host willMoveToParentViewController:nil]; [host.view removeFromSuperview]; [host removeFromParentViewController];
-        if([name isEqual:@"home"]) [self capturePage:@"FEmusic_library_landing" name:@"library"]; else exit(0);
+        if([name isEqual:@"home"]) [self capturePage:@"FEmusic_library_landing" name:@"library"]; else {
+            YTMUYouTubeLoginController *login = [YTMUYouTubeLoginController new];
+            [self.window.rootViewController presentViewController:[[UINavigationController alloc] initWithRootViewController:login] animated:NO completion:nil];
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW,4*NSEC_PER_SEC),dispatch_get_main_queue(),^{
+                WKWebView *web = [login valueForKey:@"web"];
+                NSCAssert([web isKindOfClass:WKWebView.class], @"WebKit is limited to the explicit account connection screen");
+                NSCAssert(![(UIBarButtonItem *)[login valueForKey:@"confirm"] isEnabled], @"connection cannot be accepted before YouTube login finishes");
+                NSCAssert([web.URL.host isEqual:@"accounts.google.com"] && !web.isLoading && web.title.length, @"Google sign-in page loads with the Laya Safari agent");
+                NSLog(@"AUTH_UI_PASS: Google sign-in page loaded; no credentials entered, no private library tested"); exit(0);
+            });
+        }
     });
 }
 @end

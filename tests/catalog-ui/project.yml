@@ -7,6 +7,7 @@ settings:
     PRODUCT_BUNDLE_IDENTIFIER: local.ytmu.nativecatalog.preview
     SUPPORTS_MACCATALYST: YES
     CODE_SIGN_IDENTITY: '-'
+    CODE_SIGN_STYLE: Manual
     CLANG_WARN_NULLABILITY_COMPLETENESS: NO
     CODE_SIGNING_ALLOWED: YES
     GENERATE_INFOPLIST_FILE: YES
@@ -20,6 +21,10 @@ targets:
     sources:
       - App.m
       - ../../Source/RegularYouTube/YTMUYouTubeCatalogController.m
+      - ../../Source/YouTubeAuth/YTMUYouTubeLoginController.m
+    dependencies:
+      - sdk: WebKit.framework
+      - sdk: Security.framework
     settings:
       base:
         CLANG_ENABLE_OBJC_ARC: YES

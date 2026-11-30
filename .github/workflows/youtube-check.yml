@@ -16,10 +16,10 @@ jobs:
           "$RUNNER_TEMP/youtube-check"
       - name: Compile playback adapter for iOS
         run: |
-          xcrun --sdk iphoneos clang -target arm64-apple-ios13.0 -isysroot "$(xcrun --sdk iphoneos --show-sdk-path)" -dynamiclib -fobjc-arc -fblocks -framework Foundation -framework UIKit -framework CoreGraphics Source/RegularYouTube/*.m -o "$RUNNER_TEMP/YTMUYouTubePlayback.dylib"
-      - name: Test native account catalog and parsers
+          xcrun --sdk iphoneos clang -target arm64-apple-ios13.0 -isysroot "$(xcrun --sdk iphoneos --show-sdk-path)" -dynamiclib -fobjc-arc -fblocks -framework Foundation -framework UIKit -framework CoreGraphics -framework Security -framework WebKit Source/RegularYouTube/*.m Source/YouTubeAuth/*.m -o "$RUNNER_TEMP/YTMUYouTubePlayback.dylib"
+      - name: Test WEB session parity, account isolation, and catalog parsers
         run: |
-          xcrun clang -Wno-nullability-completeness -fobjc-arc -fblocks -framework Foundation tests/youtube/native-catalog.m -o "$RUNNER_TEMP/catalog-check"
+          xcrun clang -Wno-nullability-completeness -fobjc-arc -fblocks -framework Foundation -framework Security tests/youtube/native-catalog.m -o "$RUNNER_TEMP/catalog-check"
           "$RUNNER_TEMP/catalog-check"
       - name: Reject accidentally restored proxy implementation
         run: |

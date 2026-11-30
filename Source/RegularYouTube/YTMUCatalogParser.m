@@ -128,3 +128,18 @@ static NSString *CNext(id node, NSUInteger depth) {
 NSString *YTMUCatalogContinuation(NSDictionary *json) {
     return CNext(json, 0);
 }
+static NSDictionary *CSaved(id node, NSUInteger depth) {
+    if (depth > 35) return nil;
+    if ([node isKindOfClass:NSDictionary.class]) {
+        NSDictionary *chip = CDict(node[@"chipCloudChipRenderer"]);
+        if ([CText(chip[@"text"]) caseInsensitiveCompare:@"Saved"] == NSOrderedSame && ![chip[@"isSelected"] boolValue]) {
+            NSString *token = CFind(chip, @"token", 0);
+            if (token.length) return @{@"continuation":token};
+            NSString *browse = CFind(chip, @"browseId", 0), *params = CFind(chip, @"params", 0);
+            if ([browse isEqual:@"FEplaylist_aggregation"] && params.length) return @{@"browseId":browse, @"params":params};
+        }
+        for (id value in [node allValues]) { NSDictionary *found = CSaved(value, depth + 1); if (found) return found; }
+    } else if ([node isKindOfClass:NSArray.class]) for (id value in node) { NSDictionary *found = CSaved(value, depth + 1); if (found) return found; }
+    return nil;
+}
+NSDictionary *YTMUCatalogSavedFilter(NSDictionary *json) { return CSaved(json[@"contents"], 0); }

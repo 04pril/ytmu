@@ -1,5 +1,6 @@
 #import "YTMUYouTubeCatalogController.h"
 #import "YTMUNativeCatalog.h"
+#import "../YouTubeAuth/YTMUYouTubeLoginController.h"
 #import "YTMURegularYouTube.h"
 #import <objc/message.h>
 #import <objc/runtime.h>
@@ -42,12 +43,12 @@ static BOOL NativeMethodMatches(Method method, const char *result, NSArray<NSStr
 @property UITableView *table;
 @property UISearchBar *search;
 @property UISegmentedControl *filter;
-@property UIButton *backButton, *moreButton;
+@property UIButton *backButton, *moreButton, *connectButton;
 @property UILabel *heading, *subtitle, *stateLabel;
 @property NSArray<NSDictionary *> *sections;
 @property NSString *continuation;
 @property NSMutableSet *seenContinuations;
-@property NSUInteger generation;
+@property NSUInteger generation, sessionRevision;
 @property BOOL loading, loadingMore;
 @property UIActivityIndicatorView *spinner;
 @end
@@ -70,7 +71,8 @@ static BOOL NativeMethodMatches(Method method, const char *result, NSArray<NSStr
     self.backButton = [UIButton buttonWithType:UIButtonTypeSystem]; [self.backButton setTitle:T(@"‹ 돌아가기", @"‹ Back") forState:UIControlStateNormal]; self.backButton.contentHorizontalAlignment = UIControlContentHorizontalAlignmentLeft; [self.backButton addTarget:self action:@selector(back) forControlEvents:UIControlEventTouchUpInside];
     self.stateLabel = [UILabel new]; self.stateLabel.numberOfLines = 0; self.stateLabel.font = [UIFont systemFontOfSize:14]; self.stateLabel.textColor = UIColor.secondaryLabelColor;
     self.spinner = [[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleMedium]; self.spinner.hidesWhenStopped = YES;
-    UIStackView *header = [[UIStackView alloc] initWithArrangedSubviews:@[self.backButton, self.heading, self.subtitle, self.search, self.filter, self.spinner, self.stateLabel]];
+    self.connectButton = [UIButton buttonWithType:UIButtonTypeSystem]; [self.connectButton addTarget:self action:@selector(connectYouTube) forControlEvents:UIControlEventTouchUpInside];
+    UIStackView *header = [[UIStackView alloc] initWithArrangedSubviews:@[self.backButton, self.heading, self.subtitle, self.connectButton, self.search, self.filter, self.spinner, self.stateLabel]];
     header.axis = UILayoutConstraintAxisVertical; header.spacing = 10; header.layoutMarginsRelativeArrangement = YES; header.directionalLayoutMargins = NSDirectionalEdgeInsetsMake(18,20,12,20); self.table.tableHeaderView = header;
     self.moreButton = [UIButton buttonWithType:UIButtonTypeSystem]; [self.moreButton setTitle:T(@"더 불러오기", @"Load more") forState:UIControlStateNormal]; self.moreButton.frame = CGRectMake(0,0,300,56); [self.moreButton addTarget:self action:@selector(more) forControlEvents:UIControlEventTouchUpInside];
     [self reload];
@@ -83,7 +85,7 @@ static BOOL NativeMethodMatches(Method method, const char *result, NSArray<NSStr
 }
 - (void)refreshIfAccountChanged {
     if (!self.isViewLoaded) return;
-    if (![self.account isEqual:YTMUNativeCatalog.shared.accountKey]) [self reload];
+    if (![self.account isEqual:YTMUNativeCatalog.shared.accountKey] || self.sessionRevision != YTMUNativeCatalog.shared.sessionRevision) [self reload];
     else if ([self.page isEqual:@"home"] && !self.loading && !self.search.text.length) {
         NSArray *recent = YTMUNativeCatalog.shared.recentTracks;
         NSArray *shown;
@@ -91,7 +93,14 @@ static BOOL NativeMethodMatches(Method method, const char *result, NSArray<NSStr
         if (![shown isEqual:recent]) [self replaceSection:@"recent" title:T(@"최근 재생", @"Recently played") rows:recent];
     }
 }
+- (void)connectYouTube {
+    [self.search resignFirstResponder];
+    YTMUYouTubeLoginController *login = [YTMUYouTubeLoginController new];
+    __weak typeof(self) weakSelf = self; login.connected = ^{ [weakSelf reload]; };
+    [self presentViewController:[[UINavigationController alloc] initWithRootViewController:login] animated:YES completion:nil];
+}
 - (void)render {
+    [self.connectButton setTitle:YTMUNativeCatalog.shared.isSignedIn ? T(@"YouTube 계정 다시 연결", @"Reconnect YouTube") : T(@"YouTube 계정 연결", @"Connect YouTube") forState:UIControlStateNormal];
     self.backButton.hidden = ![self.page hasPrefix:@"playlist:"]; self.filter.hidden = ![self.page isEqual:@"library"] || self.search.text.length;
     self.heading.text = self.pageTitle ?: ([self.page isEqual:@"home"] ? T(@"홈", @"Home") : T(@"보관함", @"Library"));
     self.subtitle.text = YTMUNativeCatalog.shared.accountName.length ? YTMUNativeCatalog.shared.accountName : T(@"내 음악을 한곳에서", @"Your music, in one place");
@@ -112,25 +121,25 @@ static BOOL NativeMethodMatches(Method method, const char *result, NSArray<NSStr
     }
     self.sections = sections; [self render];
 }
-- (BOOL)accepts:(NSUInteger)generation { return self.generation == generation && [self.account isEqual:YTMUNativeCatalog.shared.accountKey]; }
+- (BOOL)accepts:(NSUInteger)generation { return self.generation == generation && [self.account isEqual:YTMUNativeCatalog.shared.accountKey] && self.sessionRevision == YTMUNativeCatalog.shared.sessionRevision; }
 - (void)reload {
-    NSUInteger generation = ++self.generation; self.account = YTMUNativeCatalog.shared.accountKey; self.sections = @[]; self.continuation = nil; self.loading = YES; self.loadingMore = NO; self.stateLabel.text = @""; [self.seenContinuations removeAllObjects]; [self render];
+    NSUInteger generation = ++self.generation; self.account = YTMUNativeCatalog.shared.accountKey; self.sessionRevision = YTMUNativeCatalog.shared.sessionRevision; self.sections = @[]; self.continuation = nil; self.loading = YES; self.loadingMore = NO; self.stateLabel.text = @""; [self.seenContinuations removeAllObjects]; [self render];
     if (self.search.text.length) {
         [YTMUNativeCatalog.shared search:self.search.text completion:^(NSDictionary *page, NSError *error) { if (![self accepts:generation]) return; self.loading = NO; self.stateLabel.text = error.localizedDescription ?: ([page[@"tracks"] count] ? @"" : T(@"검색 결과가 없습니다.", @"No music found.")); [self replaceSection:@"search" title:T(@"검색 결과", @"Search results") rows:page[@"tracks"]]; }]; return;
     }
     if ([self.page isEqual:@"home"]) {
         [self replaceSection:@"recent" title:T(@"최근 재생", @"Recently played") rows:YTMUNativeCatalog.shared.recentTracks];
         if (!YTMUNativeCatalog.shared.isSignedIn) {
-            self.stateLabel.text = T(@"계정 메뉴에서 로그인하면 좋아요한 음악과 재생목록을 볼 수 있어요.", @"Sign in from the account menu to see your music and playlists.");
+            self.stateLabel.text = T(@"YouTube 계정을 연결하면 좋아요한 음악과 재생목록을 볼 수 있어요.", @"Connect YouTube to see your liked music and playlists.");
             [YTMUNativeCatalog.shared search:T(@"공식 음원 official audio", @"official audio music") completion:^(NSDictionary *page, NSError *error) { if (![self accepts:generation]) return; self.loading = NO; if (error && !YTMUNativeCatalog.shared.recentTracks.count) self.stateLabel.text = error.localizedDescription; [self replaceSection:@"discover" title:T(@"음악 둘러보기", @"Discover music") rows:page[@"tracks"]]; }]; return;
         }
         __block NSUInteger remaining = 2; void (^done)(void) = ^{ if ([self accepts:generation] && --remaining == 0) { self.loading = NO; [self render]; } };
-        [YTMUNativeCatalog.shared likedMusic:nil completion:^(NSDictionary *page, NSError *error) { if (![self accepts:generation]) return; NSArray *rows = page[@"tracks"] ?: @[]; [self replaceSection:@"likes" title:T(@"좋아요한 음악", @"Liked music") rows:[rows subarrayWithRange:NSMakeRange(0,MIN(8,rows.count))]]; if (error) self.stateLabel.text = error.localizedDescription; done(); }];
-        [YTMUNativeCatalog.shared browse:@"FEplaylist_aggregation" continuation:nil completion:^(NSDictionary *page, NSError *error) { if (![self accepts:generation]) return; [self replaceSection:@"playlists" title:T(@"내 재생목록", @"My playlists") rows:page[@"playlists"]]; if (error) self.stateLabel.text = error.localizedDescription; done(); }]; return;
+        [YTMUNativeCatalog.shared likedMusic:nil completion:^(NSDictionary *page, NSError *error) { if (![self accepts:generation]) return; NSArray *rows = page[@"tracks"] ?: @[]; [self replaceSection:@"likes" title:T(@"좋아요한 음악", @"Liked music") rows:[rows subarrayWithRange:NSMakeRange(0,MIN(8,rows.count))]]; if (error || [page[@"warning"] length]) self.stateLabel.text = error.localizedDescription ?: page[@"warning"]; done(); }];
+        [YTMUNativeCatalog.shared browse:@"FEplaylist_aggregation" continuation:nil completion:^(NSDictionary *page, NSError *error) { if (![self accepts:generation]) return; [self replaceSection:@"playlists" title:T(@"내 재생목록", @"My playlists") rows:page[@"playlists"]]; if (error || [page[@"warning"] length]) self.stateLabel.text = error.localizedDescription ?: page[@"warning"]; done(); }]; return;
     }
     YTMUCatalogCompletion completion = ^(NSDictionary *page, NSError *error) {
         if (![self accepts:generation]) return; self.loading = NO; self.continuation = page[@"continuation"]; BOOL playlists = [self.page isEqual:@"library"] && self.filter.selectedSegmentIndex == 1;
-        NSArray *rows = page[playlists ? @"playlists" : @"tracks"] ?: @[]; self.stateLabel.text = error.localizedDescription ?: (rows.count ? @"" : T(@"아직 표시할 음악이 없어요. 다음 목록이 있으면 아래에서 불러올 수 있습니다.", @"No music on this page yet. Load the next page below if available.")); [self replaceSection:@"list" title:@"" rows:rows];
+        NSArray *rows = page[playlists ? @"playlists" : @"tracks"] ?: @[]; self.stateLabel.text = error.localizedDescription ?: ([page[@"warning"] length] ? page[@"warning"] : nil) ?: (rows.count ? @"" : T(@"아직 표시할 음악이 없어요. 다음 목록이 있으면 아래에서 불러올 수 있습니다.", @"No music on this page yet. Load the next page below if available.")); [self replaceSection:@"list" title:@"" rows:rows];
     };
     if ([self.page hasPrefix:@"playlist:"]) [YTMUNativeCatalog.shared browse:[@"VL" stringByAppendingString:[self.page substringFromIndex:9]] continuation:nil completion:completion];
     else if (self.filter.selectedSegmentIndex == 1) [YTMUNativeCatalog.shared browse:@"FEplaylist_aggregation" continuation:nil completion:completion];
